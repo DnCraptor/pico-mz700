@@ -50,7 +50,9 @@ cmake --build build-rp2040
 Готовые UF2 лежат в `bin/Release/`:
 
 - `m1p2-mz700-252-HDMI-DVI-0.2.0.uf2` — RP2350 / Murmulator 1.x;
-- `m1p1-mz700-252-HDMI-DVI-0.2.0.uf2` — RP2040 / Murmulator 1.x.
+- `m1p1-mz700-252-HDMI-DVI-0.2.0.uf2` — RP2040 / Murmulator 1.x;
+- `m2p2-mz700-252-HDMI-DVI-0.2.0.uf2` — RP2350 / Murmulator 2.0 (`-DPICO_BOARD=murmulator2`);
+- `m2p1-mz700-252-HDMI-DVI-0.2.0.uf2` — RP2040 / Murmulator 2.0 (`-DPICO_PLATFORM=rp2040 -DPICO_BOARD=murmulator2`).
 
 Для других платформ задайте `PICO_BOARD` (`murmulator2`, `olimex-pico-pc`,
 `waveshare_rp2350_pizero`, `waveshare_rp2040_pizero`, `pimoroni-pico-dv`).
