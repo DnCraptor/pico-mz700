@@ -28,6 +28,15 @@ public:
         return lower(name[len - 3]) == 'm' && lower(name[len - 2]) == 'z' &&
             (lower(name[len - 1]) == 't' || lower(name[len - 1]) == 'f');
     }
+    static bool romName(const char* name) {
+        if (!validName(name)) return false;
+        const size_t len = std::strlen(name);
+        if (len <= 4 || name[len - 4] != '.') return false;
+        const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; };
+        return lower(name[len - 3]) == 'r' && lower(name[len - 2]) == 'o' &&
+            lower(name[len - 1]) == 'm';
+    }
+    bool romMode = false; // false: MZT/MZF tapes; true: .rom files
     bool join(char (&dst)[PathCapacity], const char* name) const {
         if (!validName(name)) return false;
         const size_t a = std::strlen(path), b = std::strlen(name);
@@ -37,10 +46,11 @@ public:
         std::memcpy(dst + a + 1, name, b + 1);
         return true;
     }
+    bool matches(const char* name) const { return romMode ? romName(name) : tapeName(name); }
     bool selectedFilePath(char (&dst)[PathCapacity]) const {
         if (selected >= count) return false;
         const auto& e = entries[selected];
-        return !e.directory && tapeName(e.name) && join(dst, e.name);
+        return !e.directory && matches(e.name) && join(dst, e.name);
     }
     bool enter(const char* name) {
         char next[PathCapacity];
@@ -59,7 +69,7 @@ public:
     }
     void beginScan() { count = 0; more = false; skipped_ = 0; }
     bool offer(const char* name, bool directory) {
-        if (!directory && !tapeName(name)) return true;
+        if (!directory && !matches(name)) return true;
         if (directory && !validName(name)) return true;
         if (skipped_ < first) { ++skipped_; return true; }
         if (count == Rows) { more = true; return false; }

@@ -1,3 +1,13 @@
+v0.2.0
+- Embedded default IPL (monitor 1Z-013A) and CGROM (MZ7CGint) ROMs, generated
+  at build time from roms/ipl.rom and roms/cgrom.rom; firmware boots without SD
+  card or external ROM files.
+- F9 ROM settings menu: choose replacement IPL/CGROM *.rom files from SD, switch
+  back to built-in ROMs, apply and reset. Selection is saved in /mz700/rom.cfg.
+- Backward-compatible drop-in /mz700/ipl.rom and /mz700/cgrom.rom overrides.
+- Built-in ROM paths can be overridden at configure time with MZ700_IPL_ROM and
+  MZ700_CGROM_ROM.
+
 v0.1.0
 - Sharp MZ-700 machine core written for RP2040/RP2350 (Z80_JLS, 64 KiB RAM,
   4 KiB monitor ROM, 4 KiB CGROM, PPI 8255, PIT 8253, PCG-700, video 320x200

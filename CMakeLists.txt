@@ -44,7 +44,7 @@ set(CPU_MHZ 400)
 #set(CPU_MHZ 500)
 #set(CPU_MHZ 520)
 
-set (PORT_VERSION "0.1.0")
+set (PORT_VERSION "0.2.0")
 
 # Olimex RP2040-PICO-PC: единственный видеовыход — HDMI (libdvi).
 IF(${PICO_BOARD} MATCHES "olimex-pico-pc")
@@ -129,9 +129,22 @@ endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/MzZ80.cmake")
 
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+set(MZ700_IPL_ROM "${CMAKE_CURRENT_LIST_DIR}/roms/ipl.rom" CACHE FILEPATH "Default IPL ROM embedded into the firmware")
+set(MZ700_CGROM_ROM "${CMAKE_CURRENT_LIST_DIR}/roms/cgrom.rom" CACHE FILEPATH "Default CGROM embedded into the firmware")
+set(MZ700_EMBEDDED_ROMS_CPP "${CMAKE_CURRENT_BINARY_DIR}/embedded_roms.cpp")
+add_custom_command(
+    OUTPUT "${MZ700_EMBEDDED_ROMS_CPP}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/tools/embed_rom.py"
+            "${MZ700_IPL_ROM}" "${MZ700_CGROM_ROM}" "${MZ700_EMBEDDED_ROMS_CPP}"
+    DEPENDS "${CMAKE_CURRENT_LIST_DIR}/tools/embed_rom.py" "${MZ700_IPL_ROM}" "${MZ700_CGROM_ROM}"
+    COMMENT "Embedding MZ-700 IPL and CGROM"
+    VERBATIM)
+
 set(SRC
     src/pico/MzBoot.cpp
     src/mz700/Machine.cpp
+    "${MZ700_EMBEDDED_ROMS_CPP}"
 )
 
 add_executable(${PROJECT_NAME} ${SRC})

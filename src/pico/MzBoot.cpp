@@ -25,6 +25,12 @@
 #include "hdmi-dvi.h"
 #endif
 
+namespace mz700 {
+// Generated at build time by tools/embed_rom.py.
+extern const uint8_t embedded_ipl[Machine::RomSize];
+extern const uint8_t embedded_cgrom[Machine::RomSize];
+}
+
 namespace {
 using mz700::Machine;
 using mz700::InputReport;
@@ -32,7 +38,11 @@ using mz700::InputReport;
 static Machine machine;
 static mz700::Cpu cpu(machine);
 static FATFS fs;
+static bool sdReady = false;
 static uint8_t ipl[Machine::RomSize], cgrom[Machine::RomSize];
+static bool iplFromSd = false, cgromFromSd = false;
+static char iplSdPath[mz700::TapeBrowser::PathCapacity]{};
+static char cgromSdPath[mz700::TapeBrowser::PathCapacity]{};
 static FIL tapeFile;
 static bool tapeFileOpen = false;
 static char mountedTape[mz700::TapeBrowser::PathCapacity]{};
@@ -55,12 +65,15 @@ static uint8_t usbDev = 0, usbInstance = 0;
 static bool running = false, browserOpen = false, suppressGuest = false;
 static bool romReady = false;
 static bool renderPending = false;
-static bool retryRequested = true;
 static mz700::TapeBrowser browser;
+static mz700::TapeBrowser romBrowser;
 static const char* browserStatus = "";
+static char romStatus[79] = "";
+static bool romMenuOpen = false, romPickOpen = false, romPickIpl = true;
+static bool romDirty = false;
+static unsigned romMenuSel = 0;
 static uint32_t oldUiKeys = 0;
-static char errorLine1[79] = "MZ-700: SD card / ROM error";
-static char errorLine2[79] = "Need /mz700/ipl.rom and cgrom.rom (4096 bytes); F10: retry";
+constexpr unsigned RomMenuItemCount = 7;
 
 constexpr uint32_t CpuSliceMs = 1;
 
@@ -151,32 +164,126 @@ bool readRom(const char* path, uint8_t* dst) {
     return ok;
 }
 
-bool readBrowserPage() {
+bool readBrowserPage(mz700::TapeBrowser& b) {
     DIR dir;
     FILINFO info;
     for (;;) {
-        browser.beginScan();
-        FRESULT r = f_opendir(&dir, browser.path);
+        b.beginScan();
+        FRESULT r = f_opendir(&dir, b.path);
         if (r != FR_OK) {
-            browser.endScan();
+            b.endScan();
             return false;
         }
         while ((r = f_readdir(&dir, &info)) == FR_OK && info.fname[0]) {
             if (info.fattrib & (AM_HID | AM_SYS)) continue;
-            if (!browser.offer(info.fname, (info.fattrib & AM_DIR) != 0)) break;
+            if (!b.offer(info.fname, (info.fattrib & AM_DIR) != 0)) break;
         }
         const FRESULT closeResult = f_closedir(&dir);
         if (r != FR_OK || closeResult != FR_OK) {
-            browser.beginScan();
-            browser.endScan();
+            b.beginScan();
+            b.endScan();
             return false;
         }
-        if (!browser.count && browser.first) {
-            browser.first = browser.selected = 0;
+        if (!b.count && b.first) {
+            b.first = b.selected = 0;
             continue;
         }
-        browser.endScan();
+        b.endScan();
         return true;
+    }
+}
+
+bool mountSd() {
+    f_mount(nullptr, "0:", 1);
+    sdReady = f_mount(&fs, "0:", 1) == FR_OK;
+    if (sdReady) f_mkdir("0:/mz700");
+    return sdReady;
+}
+
+void copyPath(char* dst, const char* src) {
+    std::strncpy(dst, src, mz700::TapeBrowser::PathCapacity - 1);
+    dst[mz700::TapeBrowser::PathCapacity - 1] = '\0';
+}
+
+void applyActiveRoms() {
+    const uint8_t* ip = iplFromSd ? ipl : mz700::embedded_ipl;
+    const uint8_t* cg = cgromFromSd ? cgrom : mz700::embedded_cgrom;
+    machine.setRoms(ip, cg);
+    machine.powerOn();
+    cpu.reset();
+    running = true;
+    romReady = true;
+    machine.releaseKeys();
+    machine.invalidateVideo();
+}
+
+void saveRomConfig() {
+    if (!sdReady) return;
+    char buf[2 * mz700::TapeBrowser::PathCapacity + 32];
+    unsigned n = 0;
+    const auto append = [&](const char* s) {
+        while (*s && n < sizeof buf - 2) buf[n++] = *s++;
+    };
+    append("ipl=");
+    append(iplFromSd && iplSdPath[0] ? iplSdPath : "builtin");
+    append("\ncgrom=");
+    append(cgromFromSd && cgromSdPath[0] ? cgromSdPath : "builtin");
+    append("\n");
+    buf[n] = '\0';
+    FIL f;
+    if (f_open(&f, "0:/mz700/rom.cfg", FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return;
+    UINT wrote = 0;
+    f_write(&f, buf, n, &wrote);
+    f_close(&f);
+}
+
+void loadRomConfig() {
+    iplFromSd = cgromFromSd = false;
+    iplSdPath[0] = cgromSdPath[0] = '\0';
+    bool hadConfig = false;
+    FIL f;
+    if (f_open(&f, "0:/mz700/rom.cfg", FA_READ) == FR_OK) {
+        char buf[2 * mz700::TapeBrowser::PathCapacity + 32];
+        UINT n = 0;
+        const FRESULT r = f_read(&f, buf, sizeof buf - 1, &n);
+        f_close(&f);
+        if (r == FR_OK) {
+            hadConfig = true;
+            buf[n] = '\0';
+            char* line = buf;
+            while (*line) {
+                char* end = line;
+                while (*end && *end != '\n') ++end;
+                if (*end) *end++ = '\0';
+                const size_t len = std::strlen(line);
+                if (len && line[len - 1] == '\r') line[len - 1] = '\0';
+                if (!std::strncmp(line, "ipl=", 4)) {
+                    const char* v = line + 4;
+                    if (*v && std::strcmp(v, "builtin") && readRom(v, ipl)) {
+                        iplFromSd = true;
+                        copyPath(iplSdPath, v);
+                    }
+                } else if (!std::strncmp(line, "cgrom=", 6)) {
+                    const char* v = line + 6;
+                    if (*v && std::strcmp(v, "builtin") && readRom(v, cgrom)) {
+                        cgromFromSd = true;
+                        copyPath(cgromSdPath, v);
+                    }
+                }
+                line = end;
+            }
+        }
+    }
+    if (!hadConfig) {
+        // Backward-compatible drop-in override files in /mz700.
+        if (readRom("0:/mz700/ipl.rom", ipl)) {
+            iplFromSd = true;
+            copyPath(iplSdPath, "0:/mz700/ipl.rom");
+        }
+        if (readRom("0:/mz700/cgrom.rom", cgrom)) {
+            cgromFromSd = true;
+            copyPath(cgromSdPath, "0:/mz700/cgrom.rom");
+        }
     }
 }
 
@@ -202,8 +309,59 @@ void drawBrowser(uint8_t slot) {
     }
     if (!browser.count) messageText(slot, 32, 7, "(no MZT/MZF files)");
     browserText(slot, 184, 6, "", browserStatus);
-    messageText(slot, 192, 7, "Up/Down PgUp/PgDn  Enter: open/run  Bksp: parent  Esc/F10: monitor");
+    messageText(slot, 192, 7, "Up/Down PgUp/PgDn Enter: run  Bksp: parent  Esc/F10: monitor  F9: ROMs");
 }
+
+void drawRomMenu(uint8_t slot) {
+    std::memset(frames[slot], 0, sizeof frames[slot]);
+    messageText(slot, 8, 7, "MZ-700 ROM SETTINGS");
+    browserText(slot, 24, 7, "IPL ROM: ",
+                iplFromSd && iplSdPath[0] ? iplSdPath + 3 : "Embedded (built-in)");
+    browserText(slot, 32, 7, "CGROM:   ",
+                cgromFromSd && cgromSdPath[0] ? cgromSdPath + 3 : "Embedded (built-in)");
+    static const char* const items[RomMenuItemCount] = {
+        "Choose IPL ROM from SD...",
+        "Choose CGROM from SD...",
+        "Use built-in IPL",
+        "Use built-in CGROM",
+        "Use built-in for both",
+        "Apply and reset",
+        "Back (apply if changed)",
+    };
+    for (unsigned i = 0; i < RomMenuItemCount; ++i) {
+        const bool sel = i == romMenuSel;
+        char line[79];
+        unsigned n = 0;
+        line[n++] = sel ? '>' : ' ';
+        line[n++] = ' ';
+        for (const char* p = items[i]; *p && n < sizeof line - 1; ++p) line[n++] = *p;
+        line[n] = '\0';
+        messageText(slot, 56 + i * 8, sel ? 6 : 7, line);
+    }
+    browserText(slot, 168, 6, "", romStatus);
+    messageText(slot, 184, 7, "Up/Down: select  Enter: choose/apply  Esc/F9/F10: back");
+    messageText(slot, 192, 7, "Changes are applied when leaving the menu or with Apply.");
+}
+
+void drawRomPicker(uint8_t slot) {
+    std::memset(frames[slot], 0, sizeof frames[slot]);
+    messageText(slot, 0, 7, romPickIpl ? "SELECT IPL ROM (*.ROM, 4096 bytes)"
+                                      : "SELECT CGROM (*.ROM, 4096 bytes)");
+    browserText(slot, 8, 7, "Dir: ", romBrowser.path + 3);
+    for (unsigned i = 0; i < romBrowser.count; ++i) {
+        const auto& e = romBrowser.entries[i];
+        const bool selected = i == romBrowser.selected;
+        browserText(slot, 32 + i * 8, selected ? 6 : e.directory ? 5 : 7,
+                    selected ? (e.directory ? "> [D] " : ">     ")
+                             : (e.directory ? "  [D] " : "      "),
+                    e.name);
+    }
+    if (!romBrowser.count) messageText(slot, 32, 7, "(no .ROM files)");
+    browserText(slot, 184, 6, "", romStatus);
+    messageText(slot, 192, 7, "Up/Down PgUp/PgDn Enter: select  Bksp: parent  Esc/F9: back");
+}
+
+bool uiOpen() { return browserOpen || romMenuOpen || romPickOpen; }
 
 void render() {
 #if PICO_RP2040
@@ -212,13 +370,12 @@ void render() {
     uint8_t slot;
     if (!queue_try_remove(&freeFrames, &slot)) return;
 #endif
-    if (browserOpen) {
+    if (romPickOpen) {
+        drawRomPicker(slot);
+    } else if (romMenuOpen) {
+        drawRomMenu(slot);
+    } else if (browserOpen) {
         drawBrowser(slot);
-    } else if (!romReady) {
-        std::memset(frames[slot], 0, sizeof frames[slot]);
-        messageText(slot, 72, 7, errorLine1);
-        messageText(slot, 88, 4, errorLine2);
-        messageText(slot, 192, 7, "F10: retry SD/ROM");
     } else {
         for (unsigned y = 0; y < Machine::Height; ++y) {
             if (machine.takeVideoDirty(y, slot))
@@ -284,9 +441,10 @@ TapeResult mountTape(const char* path, bool& direct, uint16_t& entry, uint16_t& 
 }
 
 void openBrowser(const char* status) {
+    if (!sdReady) mountSd();
     browserOpen = true;
     machine.releaseKeys();
-    browserStatus = readBrowserPage() ? status : "Cannot read directory; Backspace/F10";
+    browserStatus = readBrowserPage(browser) ? status : "Cannot read directory; Backspace/F10";
     renderPending = true;
 }
 
@@ -303,6 +461,7 @@ void resetGuest() {
     cpu.reset();
     running = true;
     browserOpen = false;
+    romMenuOpen = romPickOpen = false;
     suppressGuest = true;
     machine.releaseKeys();
     machine.invalidateVideo();
@@ -311,7 +470,7 @@ void resetGuest() {
 
 constexpr uint32_t UI_UP = 1u << 0, UI_DOWN = 1u << 1, UI_PGUP = 1u << 2,
     UI_PGDN = 1u << 3, UI_ENTER = 1u << 4, UI_ESC = 1u << 5,
-    UI_BS = 1u << 6, UI_F10 = 1u << 7, UI_F12 = 1u << 8;
+    UI_BS = 1u << 6, UI_F10 = 1u << 7, UI_F12 = 1u << 8, UI_F9 = 1u << 9;
 
 uint32_t uiKeys() {
     uint32_t k = 0;
@@ -322,6 +481,7 @@ uint32_t uiKeys() {
     if (held(0x28)) k |= UI_ENTER;
     if (held(0x29)) k |= UI_ESC;
     if (held(0x2a)) k |= UI_BS;
+    if (held(0x42)) k |= UI_F9;
     if (held(0x43)) k |= UI_F10;
     if (held(0x45)) k |= UI_F12;
     return k;
@@ -332,7 +492,7 @@ void activateSelected() {
     const auto& e = browser.entries[browser.selected];
     if (e.directory) {
         if (browser.enter(e.name)) {
-            browserStatus = readBrowserPage() ? "" : "Cannot read directory";
+            browserStatus = readBrowserPage(browser) ? "" : "Cannot read directory";
         }
         return;
     }
@@ -374,7 +534,7 @@ void handleBrowser(uint32_t edges) {
     }
     if (edges & UI_BS) {
         if (browser.parent()) {
-            browserStatus = readBrowserPage() ? "" : "Cannot read directory";
+            browserStatus = readBrowserPage(browser) ? "" : "Cannot read directory";
         }
     }
     if (edges & UI_ENTER) {
@@ -385,12 +545,147 @@ void handleBrowser(uint32_t edges) {
     else if (edges) renderPending = true;
 }
 
+void finishRomMenu(bool apply) {
+    const bool doApply = apply || romDirty;
+    romMenuOpen = false;
+    romPickOpen = false;
+    romDirty = false;
+    romStatus[0] = '\0';
+    if (doApply) {
+        saveRomConfig();
+        browserOpen = false;
+        suppressGuest = true;
+        machine.releaseKeys();
+        applyActiveRoms();
+    } else if (!browserOpen) {
+        suppressGuest = true;
+        machine.releaseKeys();
+        machine.invalidateVideo();
+    }
+    renderPending = true;
+}
+
+void openRomPicker(bool ipl) {
+    romPickIpl = ipl;
+    romBrowser.romMode = true;
+    copyPath(romBrowser.path, "0:/mz700");
+    romBrowser.first = romBrowser.selected = 0;
+    romPickOpen = true;
+    romStatus[0] = '\0';
+    if (!sdReady) mountSd();
+    if (!sdReady) std::strcpy(romStatus, "SD card not mounted");
+    else if (!readBrowserPage(romBrowser)) std::strcpy(romStatus, "Cannot read SD directory");
+    renderPending = true;
+}
+
+void activateRomSelected() {
+    if (romBrowser.selected >= romBrowser.count) return;
+    const auto& e = romBrowser.entries[romBrowser.selected];
+    if (e.directory) {
+        if (romBrowser.enter(e.name)) {
+            if (!readBrowserPage(romBrowser)) std::strcpy(romStatus, "Cannot read directory");
+        }
+        return;
+    }
+    char path[mz700::TapeBrowser::PathCapacity];
+    if (!romBrowser.selectedFilePath(path)) return;
+    uint8_t* dst = romPickIpl ? ipl : cgrom;
+    if (!readRom(path, dst)) {
+        std::strcpy(romStatus, "ROM file must be exactly 4096 bytes");
+        return;
+    }
+    if (romPickIpl) {
+        iplFromSd = true;
+        copyPath(iplSdPath, path);
+        std::strcpy(romStatus, "IPL ROM loaded from SD");
+    } else {
+        cgromFromSd = true;
+        copyPath(cgromSdPath, path);
+        std::strcpy(romStatus, "CGROM loaded from SD");
+    }
+    romDirty = true;
+    romPickOpen = false;
+    renderPending = true;
+}
+
+void handleRomPicker(uint32_t edges) {
+    if (edges & UI_UP) {
+        if (romBrowser.selected) --romBrowser.selected;
+    }
+    if (edges & UI_DOWN) {
+        if (romBrowser.selected + 1 < romBrowser.count) ++romBrowser.selected;
+        else if (romBrowser.more) romBrowser.nextPage();
+    }
+    if (edges & UI_PGUP) {
+        if (!romBrowser.prevPage()) romBrowser.selected = 0;
+    }
+    if (edges & UI_PGDN) {
+        if (!romBrowser.nextPage() && romBrowser.count)
+            romBrowser.selected = romBrowser.count - 1;
+    }
+    if (edges & UI_BS) {
+        if (romBrowser.parent()) {
+            if (!readBrowserPage(romBrowser)) std::strcpy(romStatus, "Cannot read directory");
+        }
+    }
+    if (edges & UI_ENTER) {
+        activateRomSelected();
+        return;
+    }
+    if (edges) renderPending = true;
+}
+
+void handleRomMenu(uint32_t edges) {
+    if (edges & UI_UP) {
+        if (romMenuSel) --romMenuSel;
+    }
+    if (edges & UI_DOWN) {
+        if (romMenuSel + 1 < RomMenuItemCount) ++romMenuSel;
+    }
+    if (edges & UI_ENTER) {
+        switch (romMenuSel) {
+        case 0:
+            openRomPicker(true);
+            return;
+        case 1:
+            openRomPicker(false);
+            return;
+        case 2:
+            iplFromSd = false;
+            iplSdPath[0] = '\0';
+            romDirty = true;
+            std::strcpy(romStatus, "IPL: embedded ROM");
+            break;
+        case 3:
+            cgromFromSd = false;
+            cgromSdPath[0] = '\0';
+            romDirty = true;
+            std::strcpy(romStatus, "CGROM: embedded ROM");
+            break;
+        case 4:
+            iplFromSd = cgromFromSd = false;
+            iplSdPath[0] = cgromSdPath[0] = '\0';
+            romDirty = true;
+            std::strcpy(romStatus, "Both ROMs: embedded");
+            break;
+        case 5:
+            finishRomMenu(true);
+            return;
+        case 6:
+            finishRomMenu(false);
+            return;
+        }
+    }
+    if (edges) renderPending = true;
+}
+
 void inputTick() {
     tuh_task();
     ps2.tick();
     const uint32_t keys = uiKeys();
     const uint32_t edges = keys & ~oldUiKeys;
     oldUiKeys = keys;
+    const bool f9 = (edges & UI_F9) != 0;
     const bool f10 = (edges & UI_F10) != 0;
     const bool f12 = (edges & UI_F12) != 0;
     const bool esc = (edges & UI_ESC) != 0;
@@ -399,11 +694,38 @@ void inputTick() {
         if (romReady) resetGuest();
         return;
     }
-    if (!romReady) {
-        if (f10) retryRequested = true;
+    if (f9) {
+        if (romPickOpen) {
+            romPickOpen = false;
+            renderPending = true;
+        } else if (romMenuOpen) {
+            finishRomMenu(false);
+        } else {
+            romMenuOpen = true;
+            romMenuSel = 0;
+            romDirty = false;
+            romStatus[0] = '\0';
+            machine.releaseKeys();
+            renderPending = true;
+        }
+        return;
+    }
+    if (romPickOpen) {
+        if (esc) {
+            romPickOpen = false;
+            renderPending = true;
+        } else {
+            handleRomPicker(edges);
+        }
+        return;
+    }
+    if (romMenuOpen) {
+        if (esc || f10) finishRomMenu(false);
+        else handleRomMenu(edges);
         return;
     }
     if (f10) {
+        if (!sdReady) mountSd();
         if (browserOpen) closeBrowser();
         else openBrowser("");
         return;
@@ -490,38 +812,25 @@ int main() {
     machine.setAudioSink(mz_hdmi_push_audio_sample);
 #endif
 
+    // Built-in ROMs are always present; SD overrides (saved in rom.cfg or
+    // dropped in as /mz700/ipl.rom + cgrom.rom) are applied when available.
+    romBrowser.romMode = true;
+    if (mountSd()) loadRomConfig();
+    else iplFromSd = cgromFromSd = false;
+    applyActiveRoms();
+    if (sdReady) openBrowser("Enter: run MZT/MZF, Esc: monitor, F9: ROMs");
+    else {
+        browserOpen = false;
+        suppressGuest = true;
+    }
+    renderPending = true;
+
     uint64_t lastRender = 0;
     uint64_t deadline = time_us_64();
     while (true) {
-        // F10 on the ROM error screen asks for a full SD/ROM retry.
-        if (!romReady && retryRequested) {
-            retryRequested = false;
-            f_mount(nullptr, "0:", 1);
-            const bool sdReady = f_mount(&fs, "0:", 1) == FR_OK;
-            if (sdReady) {
-                f_mkdir("0:/mz700");
-                if (readRom("0:/mz700/ipl.rom", ipl) &&
-                    readRom("0:/mz700/cgrom.rom", cgrom)) {
-                    machine.setRoms(ipl, cgrom);
-                    machine.powerOn();
-                    cpu.reset();
-                    romReady = true;
-                    running = true;
-                    openBrowser("Enter: run MZT/MZF, Esc: monitor");
-                } else {
-                    std::strcpy(errorLine1, "MZ-700: missing or invalid ROM files");
-                    std::strcpy(errorLine2, "Need 0:/mz700/ipl.rom and cgrom.rom, 4096 bytes each; F10: retry");
-                }
-            } else {
-                std::strcpy(errorLine1, "MZ-700: SD card mount failed");
-                std::strcpy(errorLine2, "Insert a FAT card with /mz700/ipl.rom and cgrom.rom; F10: retry");
-            }
-            renderPending = true;
-        }
-
         inputTick();
 
-        if (running && !browserOpen && romReady) {
+        if (running && !uiOpen() && romReady) {
             uint32_t budget = Machine::CpuHz / 1000u;
             while (budget) {
                 const unsigned slice = budget > Machine::LineTicks ? Machine::LineTicks : budget;
@@ -535,7 +844,7 @@ int main() {
             }
         }
         const uint64_t now = time_us_64();
-        if (!(running && !browserOpen && romReady) || renderPending) {
+        if ((!running || uiOpen() || renderPending)) {
             if (renderPending || now - lastRender >= 20000u) {
                 render();
                 lastRender = now;
