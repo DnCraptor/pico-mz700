@@ -1,4 +1,13 @@
-﻿v0.2.4
+﻿v0.2.5
+- Audio output: PIT channel 0 beeper now plays at 48 kHz through PWM or an I2S
+  DAC. Boards with removable audio modules probe the link at boot and choose
+  PWM or I2S automatically; Olimex PICO-PC uses PWM, Pimoroni Pico DV uses I2S.
+- Pimoroni Pico DV: PS/2 keyboard works on GP14/15 (added the GPIO 14 PIO
+  program and select the PS/2 program by KBD_CLOCK_PIN).
+- Build names: the sound suffix follows the video and precedes the version:
+  <prefix>-mz700-252-HDMI-DVI[-PWM|-I2S][-HDMI-AUDIO]-0.2.5.uf2.
+
+v0.2.4
 - Ctrl+Alt+Del (C+A+D) performs a full firmware reboot via watchdog, matching
   the other MURR firmwares.
 - README: the built-in 1Z-013A ROM is the monitor, not BASIC; PRINT belongs to
