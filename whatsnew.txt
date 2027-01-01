@@ -1,6 +1,12 @@
-﻿v0.2.2
+﻿v0.2.3
+- Fix legacy DVI pair coding: flip D0-7 only (^ 0x0FF at the 10-bit symbol
+  level, serialized mask 0x0003ffffffffffff), keeping D8/D9. The 0.2.2 build
+  used the test-tool 0x2FF mask (also flipped D9) and produced no picture.
+
+v0.2.2
 - DVI output by default (MZ_HDMI_AUDIO=OFF) uses the legacy M-OS/pico-spec
-  TMDS pair coding: the second character of an equal-colour pair flips D0-7/D9.
+  TMDS pair coding: the second character of an equal-colour pair flips D0-7
+  (D8/D9 kept, serialized mask 0x0003ffffffffffff).
   Cheap USB 2.0 capture devices keep this signal while dropping legal
   DC-balanced pairs after ~0.1 s and showing their own no-signal bars
   (same issue as pico-spec 1.2.39). Monitors accept both.

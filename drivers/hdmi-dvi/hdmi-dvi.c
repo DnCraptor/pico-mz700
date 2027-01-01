@@ -199,10 +199,11 @@ static uint8_t mz_padded_row[DVI_FRAME_WIDTH / 2] __attribute__((aligned(4)));
 #ifndef MZ_HDMI_AUDIO
 /*
  * M-OS / pico-spec legacy DVI pair coding: the second character of every
- * equal-colour pixel pair is the first with D0-7 and D9 flipped. It is not a
- * legal TMDS pair, but cheap USB 2.0 capture devices keep this signal while
- * dropping the legal DC-balanced pairs (pico-spec 1.2.39). Used only without
- * HDMI audio/data islands; strict HDMI receivers get the legal pairs below.
+ * equal-colour pixel pair is the first with D0-7 flipped (D8 and D9 kept;
+ * serialized word mask 0x0003ffffffffffff). It is not a legal TMDS pair, but
+ * cheap USB 2.0 capture devices keep this signal while dropping the legal
+ * DC-balanced pairs (pico-spec 1.2.39). Used only without HDMI audio/data
+ * islands; strict HDMI receivers get the legal pairs with audio.
  */
 static inline uint16_t mz_legacy_tmds_symbol(uint8_t d8) {
     int s1 = 0;
@@ -219,7 +220,7 @@ static inline uint16_t mz_legacy_tmds_symbol(uint8_t d8) {
     return d_out;
 }
 static inline uint16_t mz_legacy_second(uint16_t a) {
-    return (a ^ 0x2ffu) & 0x3ffu;
+    return (a ^ 0x0ffu) & 0x3ffu;
 }
 static uint32_t mz_legacy_pairs[8][3];
 static void build_legacy_pairs(void) {

@@ -28,7 +28,8 @@ MZ-700 написано с нуля для этого репозитория.
 
 По умолчанию (`MZ_HDMI_AUDIO=OFF`) прошивка работает как **чистый DVI без
 HDMI audio/data islands** и кодирует TMDS-пары legacy-способом Murmulator OS /
-pico-spec 1.2.39: второй символ пары — первый с инвертированными D0-7 и D9.
+pico-spec 1.2.39: второй символ пары — первый с инвертированными D0-7
+(D8 и D9 сохраняются, маска сериализованного слова `0x0003ffffffffffff`).
 Дешёвые USB 2.0 capture-устройства принимают такую кодировку; легальные
 DC-balanced пары они сбрасывают через ~0.1 с и показывают собственные
 «no signal» цветные полосы (та же проблема решалась в pico-spec).
@@ -72,10 +73,10 @@ cmake --build build-m2p1
 
 Готовые UF2 лежат в `bin/Release/`:
 
-- `m1p2-mz700-252-HDMI-DVI-0.2.2.uf2` — RP2350 / Murmulator 1.x;
-- `m1p1-mz700-252-HDMI-DVI-0.2.2.uf2` — RP2040 / Murmulator 1.x;
-- `m2p2-mz700-252-HDMI-DVI-0.2.2.uf2` — RP2350 / Murmulator 2.0;
-- `m2p1-mz700-252-HDMI-DVI-0.2.2.uf2` — RP2040 / Murmulator 2.0.
+- `m1p2-mz700-252-HDMI-DVI-0.2.3.uf2` — RP2350 / Murmulator 1.x;
+- `m1p1-mz700-252-HDMI-DVI-0.2.3.uf2` — RP2040 / Murmulator 1.x;
+- `m2p2-mz700-252-HDMI-DVI-0.2.3.uf2` — RP2350 / Murmulator 2.0;
+- `m2p1-mz700-252-HDMI-DVI-0.2.3.uf2` — RP2040 / Murmulator 2.0.
 
 > RP2040: в 264 КБ SRAM не помещаются два 64-КБ кадра, поэтому используется
 > один буфер кадра; возможны разрывы при обновлении экрана. RP2350 использует
