@@ -9,7 +9,11 @@ using mz700::Machine;
 struct Bus {
     Machine* machine = nullptr;
     unsigned spent = 0, synced = 0;
+    Machine::MemoryPage pages[32]{};
 
+    void remap() {
+        for (unsigned p = 0; p < 32; ++p) pages[p] = machine->memoryPage(p);
+    }
     void sync() {
         machine->advance(spent - synced);
         synced = spent;
@@ -20,8 +24,21 @@ struct Bus {
     void transfer(uint16_t, unsigned ticks) {
         add(ticks);
     }
-    uint8_t read(uint16_t a) { return machine->read(a); }
-    void write(uint16_t a, uint8_t v) { machine->write(a, v); }
+    uint8_t read(uint16_t a) {
+        const uint8_t* p = pages[a >> 11].read;
+        if (p) return p[a & 0x7ff];
+        if ((a & 0xfff0) == 0xe000) sync();
+        return machine->read(a);
+    }
+    void write(uint16_t a, uint8_t v) {
+        uint8_t* p = pages[a >> 11].write;
+        if (p) {
+            p[a & 0x7ff] = v;
+            return;
+        }
+        if ((a & 0xfff0) == 0xe000) sync();
+        machine->write(a, v);
+    }
 };
 static Bus bus;
 }
@@ -55,6 +72,8 @@ void MZ_HOT(jls_out) Z80Ops::outPort(uint16_t a, uint8_t v) {
     bus.transfer(a, 4);
     bus.sync();
     bus.machine->out(a, v);
+    const unsigned port = a & 0xff;
+    if (port >= 0xe0 && port <= 0xe4) bus.remap();
 }
 void MZ_HOT(jls_internal) Z80Ops::addressOnBus(uint16_t, int32_t ticks) {
     bus.add(unsigned(ticks));
@@ -89,12 +108,14 @@ void MZ_HOT(jls_run) Cpu::run(unsigned ticks) {
     const unsigned limit = ticks - debt_;
     bus.machine = &machine_;
     bus.spent = bus.synced = 0;
+    bus.remap();
     while (bus.spent < limit) {
         Z80::execute();
-        if (bus.spent - bus.synced >= Machine::SyncTicks) bus.sync();
+        if (bus.spent - bus.synced >= Machine::LineTicks) bus.sync();
     }
     bus.sync();
     debt_ = bus.spent - limit;
 }
 }
+
 

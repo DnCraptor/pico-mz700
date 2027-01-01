@@ -72,6 +72,20 @@ bool Machine::bootTape(uint16_t& entry, uint16_t& stack) {
     return true;
 }
 
+Machine::MemoryPage MZ_HOT(memory_page) Machine::memoryPage(unsigned page) {
+    if (page >= 32) return {nullptr, nullptr};
+    const unsigned base = page << 11;
+    if (base < 0x1000) {
+        if (monLow_) return {ipl_ ? ipl_ + base : nullptr, nullptr};
+        return {ram_ + base, ram_ + base};
+    }
+    if (base >= 0xd000 && monHigh_) {
+        if (base < 0xe000) return {vram_ + (base - 0xd000), nullptr};
+        return {nullptr, nullptr}; // memory-mapped I/O and empty area
+    }
+    return {ram_ + base, ram_ + base};
+}
+
 uint8_t MZ_HOT(read) Machine::read(uint16_t a) {
     if (a < 0x1000 && monLow_)
         return ipl_ ? ipl_[a] : 0xff;

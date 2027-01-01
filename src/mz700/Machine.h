@@ -31,6 +31,8 @@ public:
     Tape& tape() { return tape_; }
     const Tape& tape() const { return tape_; }
 
+    struct MemoryPage { const uint8_t* read; uint8_t* write; };
+    MemoryPage memoryPage(unsigned page);
     uint8_t read(uint16_t address);
     void write(uint16_t address, uint8_t value);
     uint8_t in(uint16_t port);

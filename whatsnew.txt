@@ -1,3 +1,8 @@
+﻿v0.2.1
+- Z80 bus adapter caches memory pages and synchronizes machine time per raster
+  line plus memory-mapped I/O accesses; removes the per-16-T advance load on
+  core 0 (for stable HDMI on m2p2).
+
 v0.2.0
 - Embedded default IPL (monitor 1Z-013A) and CGROM (MZ7CGint) ROMs, generated
   at build time from roms/ipl.rom and roms/cgrom.rom; firmware boots without SD
@@ -22,3 +27,4 @@ v0.1.0
   fit 264 KiB SRAM.
 - Native host tests for memory map, video, keyboard/PPI, PIT, interrupts,
   frame timing, audio, MZT/MZF and Z80 execution.
+
