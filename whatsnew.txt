@@ -1,0 +1,14 @@
+v0.1.0
+- Sharp MZ-700 machine core written for RP2040/RP2350 (Z80_JLS, 64 KiB RAM,
+  4 KiB monitor ROM, 4 KiB CGROM, PPI 8255, PIT 8253, PCG-700, video 320x200
+  with 8 colours and HDMI 640x480 output, PIT beeper at 48 kHz).
+- PS/2 and USB HID keyboard input, MZ-700 keyboard matrix.
+- MZT/MZF browser on SD card:
+  - direct launch of machine-code tapes (attribute 01h);
+  - real cassette playback through PC1/PC3/PC4/PC5 for monitor LOAD (L),
+    with MZ-700 pulse timings and 22000/11000-pulse leaders;
+  - BASIC and data tapes are mounted and left for the monitor.
+- RP2350 build with two packed frames; RP2040 build with one packed frame to
+  fit 264 KiB SRAM.
+- Native host tests for memory map, video, keyboard/PPI, PIT, interrupts,
+  frame timing, audio, MZT/MZF and Z80 execution.

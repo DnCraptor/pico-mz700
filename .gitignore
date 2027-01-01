@@ -1,0 +1,9 @@
+build*/
+bin/
+release/
+*.elf
+*.uf2
+*.bin
+*.hex
+*.map
+*.dis
