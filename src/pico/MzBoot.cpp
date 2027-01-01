@@ -687,6 +687,14 @@ void handleRomMenu(uint32_t edges) {
 void inputTick() {
     tuh_task();
     ps2.tick();
+    // Ctrl+Alt+Del (C+A+D): full firmware reboot, same as other MURR firmwares.
+    const bool ctrl = held(0xe0) || held(0xe4);
+    const bool alt = held(0xe2) || held(0xe6);
+    if (ctrl && alt && held(0x4c)) {
+        machine.releaseKeys();
+        watchdog_reboot(0, 0, 0);
+        while (true) tight_loop_contents();
+    }
     const uint32_t keys = uiKeys();
     const uint32_t edges = keys & ~oldUiKeys;
     oldUiKeys = keys;

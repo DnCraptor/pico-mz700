@@ -1,4 +1,10 @@
-﻿v0.2.3
+﻿v0.2.4
+- Ctrl+Alt+Del (C+A+D) performs a full firmware reboot via watchdog, matching
+  the other MURR firmwares.
+- README: the built-in 1Z-013A ROM is the monitor, not BASIC; PRINT belongs to
+  BASIC loaded from tape.
+
+v0.2.3
 - Fix legacy DVI pair coding: flip D0-7 only (^ 0x0FF at the 10-bit symbol
   level, serialized mask 0x0003ffffffffffff), keeping D8/D9. The 0.2.2 build
   used the test-tool 0x2FF mask (also flipped D9) and produced no picture.
