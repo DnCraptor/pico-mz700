@@ -44,7 +44,7 @@ set(CPU_MHZ 400)
 #set(CPU_MHZ 500)
 #set(CPU_MHZ 520)
 
-set (PORT_VERSION "0.2.1")
+set (PORT_VERSION "0.2.2")
 
 # Olimex RP2040-PICO-PC: единственный видеовыход — HDMI (libdvi).
 IF(${PICO_BOARD} MATCHES "olimex-pico-pc")
@@ -56,7 +56,7 @@ ENDIF()
 
 # MZ-700: 640x480@60 is the default; 800x600 is retained for A/B tests.
 option(MZ_HDMI_640 "Use 640x480 HDMI instead of 800x600" ON)
-option(MZ_HDMI_AUDIO "Enable MZ-700 audio over HDMI" ON)
+option(MZ_HDMI_AUDIO "Enable HDMI audio/data islands (legal TMDS pairs; cheap USB capture may drop the picture)" OFF)
 IF(HDMI_DVI)
     IF(MZ_HDMI_640)
         SET(CPU_MHZ 252)
@@ -377,6 +377,9 @@ ELSEIF(HDMI_DVI)
     ENDIF()
     target_link_libraries(${PROJECT_NAME} PRIVATE hdmi-dvi)
     SET(BUILD_NAME "${BUILD_NAME}-HDMI-DVI-${PORT_VERSION}")
+    IF(MZ_HDMI_AUDIO)
+        SET(BUILD_NAME "${BUILD_NAME}-HDMI-AUDIO")
+    ENDIF()
 ELSEIF(SOFTTV)
     target_compile_definitions(${PROJECT_NAME} PRIVATE SOFTTV)
     target_link_libraries(${PROJECT_NAME} PRIVATE tv-software)
@@ -410,5 +413,6 @@ endif()
 pico_set_program_version(${PROJECT_NAME} "${PORT_VERSION}")
 
 set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME "${BUILD_NAME}")
+
 
 

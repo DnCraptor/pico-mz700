@@ -196,6 +196,56 @@ static bool mz_cache_valid;
 static uint8_t mz_padded_row[DVI_FRAME_WIDTH / 2] __attribute__((aligned(4)));
 #endif
 
+#ifndef MZ_HDMI_AUDIO
+/*
+ * M-OS / pico-spec legacy DVI pair coding: the second character of every
+ * equal-colour pixel pair is the first with D0-7 and D9 flipped. It is not a
+ * legal TMDS pair, but cheap USB 2.0 capture devices keep this signal while
+ * dropping the legal DC-balanced pairs (pico-spec 1.2.39). Used only without
+ * HDMI audio/data islands; strict HDMI receivers get the legal pairs below.
+ */
+static inline uint16_t mz_legacy_tmds_symbol(uint8_t d8) {
+    int s1 = 0;
+    for (int i = 0; i < 8; ++i) s1 += (d8 & (1u << i)) ? 1 : 0;
+    const bool is_xnor = (s1 > 4) || (s1 == 4 && (d8 & 1) == 0);
+    uint16_t d_out = d8 & 1u;
+    uint16_t qi = d_out;
+    for (int i = 1; i < 8; ++i) {
+        d_out |= (uint16_t)(((qi << 1) ^ (d8 & (1u << i))) ^
+                            (((unsigned)is_xnor) << i));
+        qi = d_out & (1u << i);
+    }
+    d_out |= is_xnor ? (1u << 9) : (1u << 8);
+    return d_out;
+}
+static inline uint16_t mz_legacy_second(uint16_t a) {
+    return (a ^ 0x2ffu) & 0x3ffu;
+}
+static uint32_t mz_legacy_pairs[8][3];
+static void build_legacy_pairs(void) {
+    for (unsigned c = 0; c < 8; ++c) {
+        const uint16_t b = mz_legacy_tmds_symbol((c & 1u) ? 0xff : 0);
+        const uint16_t g = mz_legacy_tmds_symbol((c & 4u) ? 0xff : 0);
+        const uint16_t r = mz_legacy_tmds_symbol((c & 2u) ? 0xff : 0);
+        mz_legacy_pairs[c][0] = b | ((uint32_t)mz_legacy_second(b) << 10);
+        mz_legacy_pairs[c][1] = g | ((uint32_t)mz_legacy_second(g) << 10);
+        mz_legacy_pairs[c][2] = r | ((uint32_t)mz_legacy_second(r) << 10);
+    }
+}
+static void __not_in_flash_func(mz_tmds_encode_pairs_legacy)(
+        const uint8_t* packed, uint32_t* out, unsigned pairs) {
+    uint32_t* const bdst = out;
+    uint32_t* const gdst = out + pairs;
+    uint32_t* const rdst = out + 2u * pairs;
+    for (unsigned i = 0; i < pairs; ++i) {
+        const unsigned c = packed[i] & 7u;
+        bdst[i] = mz_legacy_pairs[c][0];
+        gdst[i] = mz_legacy_pairs[c][1];
+        rdst[i] = mz_legacy_pairs[c][2];
+    }
+}
+#endif
+
 static uint8_t border_color = 0;
 
 #ifdef PICO_RP2040
@@ -664,9 +714,14 @@ static void build_palette(bool color)
 }
 
 static void build_blank_line(void) {
+#ifndef MZ_HDMI_AUDIO
+    const uint32_t w = mz_legacy_pairs[0][0];
+    for (unsigned i = 0; i < TMDS_WORDS; ++i) blank_tmds[i] = w;
+#else
     video_fill_u8(line_buf, border_color, sizeof(line_buf));
     tmds_encode_palette_data((const uint32_t *)line_buf, tmds_palette,
                              blank_tmds, DVI_FRAME_WIDTH, 6);
+#endif
 }
 
 // ---------------------------------------------------------------------------
@@ -769,10 +824,14 @@ void __not_in_flash_func(hdmi_dvi_core_loop)(void) {
                         video_copy_u8(mz_padded_row + BORDER_X / 2, row, MZ_VIDEO_STRIDE);
                         packed = mz_padded_row;
 #endif
+#if defined(MZ_HDMI_AUDIO)
 #if defined(__ARM_ARCH_8M_MAIN__) && defined(__thumb__)
                         mz_tmds_encode_pairs_m33(&mz_tmds_table, packed, tmdsbuf, DWORDS_PER_PLANE);
 #else
                         mz_tmds_encode_pairs(&mz_tmds_table, packed, tmdsbuf, DWORDS_PER_PLANE);
+#endif
+#else
+                        mz_tmds_encode_pairs_legacy(packed, tmdsbuf, DWORDS_PER_PLANE);
 #endif
                         // Populate the private cache only if the next row repeats.
                         // Unique rows incur no extra TMDS copy, and DMA never owns
@@ -938,6 +997,9 @@ void graphics_init(void) {
     mz_tmds_init(&mz_tmds_table);
 
     build_palette(true);
+#ifndef MZ_HDMI_AUDIO
+    build_legacy_pairs();
+#endif
     build_blank_line();
 #if defined(PICO_RP2040) && HDMI_RP2040_DIAG_MODE == 1
     build_rp2040_tmds_test_line();

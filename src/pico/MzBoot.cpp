@@ -116,15 +116,18 @@ bool anyGuestHeld() {
     return false;
 }
 
+// OSD is 40 columns of 8x8 glyphs, each logical pixel doubled horizontally
+// (one packed byte per pixel), matching the MZ-700 320x200 layout. Keeping both
+// nibbles of every packed byte equal also lets the legacy DVI pair encoder use
+// one colour per pair for both guest and menu frames.
 void messageText(uint8_t slot, unsigned y, uint8_t color, const char* text) {
-    for (unsigned x = 16; *text && x + 8 <= MZ_VIDEO_WIDTH; x += 8, ++text) {
+    const uint8_t packed = uint8_t((color & 7u) | ((color & 7u) << 4));
+    for (unsigned col = 0; *text && col < 40; ++text, ++col) {
         const uint8_t* glyph = font_8x8 + static_cast<uint8_t>(*text) * 8;
         for (unsigned j = 0; j < 8; ++j) {
             for (unsigned k = 0; k < 8; ++k) {
-                if (glyph[j] & (1u << k)) {
-                    auto& b = frames[slot][y + j][(x + k) / 2];
-                    b |= uint8_t(color << (((x + k) & 1u) * 4));
-                }
+                if (glyph[j] & (1u << k))
+                    frames[slot][y + j][col * 8 + k] = packed;
             }
         }
     }
@@ -132,21 +135,21 @@ void messageText(uint8_t slot, unsigned y, uint8_t color, const char* text) {
 
 void browserText(uint8_t slot, unsigned y, uint8_t color,
                  const char* prefix, const char* name) {
-    char line[79];
+    char line[40];
     unsigned n = 0;
-    while (*prefix && n < sizeof line - 1) line[n++] = *prefix++;
-    size_t room = sizeof line - 1 - n;
+    while (*prefix && n < 39) line[n++] = *prefix++;
+    size_t room = 39 - n;
     size_t len = std::strlen(name);
     if (len > room && room >= 3) {
         const size_t head = (room - 3) / 2;
-        for (size_t i = 0; i < head && n < sizeof line - 1; ++i) {
+        for (size_t i = 0; i < head && n < 39; ++i) {
             unsigned char c = name[i];
             line[n++] = (c >= 32 && c <= 126) ? char(c) : '?';
         }
         line[n++] = '.'; line[n++] = '.'; line[n++] = '.';
         name += len - (room - 3 - head);
     }
-    for (; *name && n < sizeof line - 1; ++name) {
+    for (; *name && n < 39; ++name) {
         unsigned char c = *name;
         line[n++] = (c >= 32 && c <= 126) ? char(c) : '?';
     }
@@ -308,8 +311,9 @@ void drawBrowser(uint8_t slot) {
                     e.name);
     }
     if (!browser.count) messageText(slot, 32, 7, "(no MZT/MZF files)");
-    browserText(slot, 184, 6, "", browserStatus);
-    messageText(slot, 192, 7, "Up/Down PgUp/PgDn Enter: run  Bksp: parent  Esc/F10: monitor  F9: ROMs");
+    browserText(slot, 168, 6, "", browserStatus);
+    messageText(slot, 184, 7, "Up/Dn PgUp/PgDn Enter: run");
+    messageText(slot, 192, 7, "BkSp parent Esc/F10 F9: ROMs");
 }
 
 void drawRomMenu(uint8_t slot) {
@@ -339,14 +343,14 @@ void drawRomMenu(uint8_t slot) {
         messageText(slot, 56 + i * 8, sel ? 6 : 7, line);
     }
     browserText(slot, 168, 6, "", romStatus);
-    messageText(slot, 184, 7, "Up/Down: select  Enter: choose/apply  Esc/F9/F10: back");
-    messageText(slot, 192, 7, "Changes are applied when leaving the menu or with Apply.");
+    messageText(slot, 184, 7, "Up/Down select Enter: choose");
+    messageText(slot, 192, 7, "Esc/F9/F10: back or apply");
 }
 
 void drawRomPicker(uint8_t slot) {
     std::memset(frames[slot], 0, sizeof frames[slot]);
-    messageText(slot, 0, 7, romPickIpl ? "SELECT IPL ROM (*.ROM, 4096 bytes)"
-                                      : "SELECT CGROM (*.ROM, 4096 bytes)");
+    messageText(slot, 0, 7, romPickIpl ? "SELECT IPL ROM (*.ROM,4KB)"
+                                      : "SELECT CGROM (*.ROM,4KB)");
     browserText(slot, 8, 7, "Dir: ", romBrowser.path + 3);
     for (unsigned i = 0; i < romBrowser.count; ++i) {
         const auto& e = romBrowser.entries[i];
@@ -357,8 +361,9 @@ void drawRomPicker(uint8_t slot) {
                     e.name);
     }
     if (!romBrowser.count) messageText(slot, 32, 7, "(no .ROM files)");
-    browserText(slot, 184, 6, "", romStatus);
-    messageText(slot, 192, 7, "Up/Down PgUp/PgDn Enter: select  Bksp: parent  Esc/F9: back");
+    browserText(slot, 168, 6, "", romStatus);
+    messageText(slot, 184, 7, "Up/Dn PgUp/PgDn Enter: select");
+    messageText(slot, 192, 7, "BkSp parent Esc/F9: back");
 }
 
 bool uiOpen() { return browserOpen || romMenuOpen || romPickOpen; }

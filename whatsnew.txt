@@ -1,4 +1,19 @@
-﻿v0.2.1
+﻿v0.2.2
+- DVI output by default (MZ_HDMI_AUDIO=OFF) uses the legacy M-OS/pico-spec
+  TMDS pair coding: the second character of an equal-colour pair flips D0-7/D9.
+  Cheap USB 2.0 capture devices keep this signal while dropping legal
+  DC-balanced pairs after ~0.1 s and showing their own no-signal bars
+  (same issue as pico-spec 1.2.39). Monitors accept both.
+- HDMI audio/data islands are opt-in: build with -DMZ_HDMI_AUDIO=ON. It uses
+  legal DC-balanced TMDS pairs (needed by strict HDMI receivers) and gets an
+  -HDMI-AUDIO file suffix; a cheap USB capture may drop that picture.
+- OSD menus use native MZ-700 width: 40 columns of 8x8 glyphs doubled
+  horizontally, so every packed frame byte holds one repeated colour; this is
+  required by the legacy pair encoder.
+- Z80 bus adapter caches memory pages and synchronises per raster line plus
+  memory-mapped I/O accesses (lower core 0 load).
+
+v0.2.1
 - Z80 bus adapter caches memory pages and synchronizes machine time per raster
   line plus memory-mapped I/O accesses; removes the per-16-T advance load on
   core 0 (for stable HDMI on m2p2).
@@ -14,9 +29,9 @@ v0.2.0
   MZ700_CGROM_ROM.
 
 v0.1.0
-- Sharp MZ-700 machine core written for RP2040/RP2350 (Z80_JLS, 64 KiB RAM,
-  4 KiB monitor ROM, 4 KiB CGROM, PPI 8255, PIT 8253, PCG-700, video 320x200
-  with 8 colours and HDMI 640x480 output, PIT beeper at 48 kHz).
+- Sharp MZ-700 machine core for RP2040/RP2350 (Z80_JLS, 64 KiB RAM, 4 KiB
+  monitor ROM, 4 KiB CGROM, PPI 8255, PIT 8253, PCG-700, video 320x200 with 8
+  colours and HDMI 640x480 output, PIT beeper at 48 kHz).
 - PS/2 and USB HID keyboard input, MZ-700 keyboard matrix.
 - MZT/MZF browser on SD card:
   - direct launch of machine-code tapes (attribute 01h);
@@ -27,4 +42,3 @@ v0.1.0
   fit 264 KiB SRAM.
 - Native host tests for memory map, video, keyboard/PPI, PIT, interrupts,
   frame timing, audio, MZT/MZF and Z80 execution.
-
