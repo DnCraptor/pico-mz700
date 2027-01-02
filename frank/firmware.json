@@ -62,7 +62,6 @@
     }
   ],
   "files": [
-    { "match": "*-HDMI-DVI-*", "video": "HDMI" },
-    { "match": "DVp1-*", "skip": true }
+    { "match": "*-HDMI-DVI-*", "video": "HDMI" }
   ]
 }
