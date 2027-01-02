@@ -1,4 +1,13 @@
-﻿v0.2.5
+﻿v0.2.6
+- HDMI with audio on the RP2350 HSTX block for m2p2 and PCp2: -DHDMI_HSTX=ON,
+  HDMI-HSTX files. Same driver as pico-mz.
+- HDMI-DVI: the scanline interrupt no longer touches flash.
+- Sound: carry the fractional T-states of each millisecond; the 48 kHz stream
+  was about 12 samples per second short.
+- A rejected IPL/CGROM file on the SD card is now reported in the browser.
+- Compiler warnings are no longer suppressed; CS4334 option removed.
+
+v0.2.5
 - Audio output: PIT channel 0 beeper now plays at 48 kHz through PWM or an I2S
   DAC. Boards with removable audio modules probe the link at boot and choose
   PWM or I2S automatically; Olimex PICO-PC uses PWM, Pimoroni Pico DV uses I2S.

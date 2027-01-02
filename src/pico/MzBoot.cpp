@@ -24,7 +24,9 @@
 #include "MzPackedVideo.h"
 #include "MzTapeBrowser.h"
 #include "font8x8.h"
-#ifdef HDMI_DVI
+#ifdef HDMI_HSTX
+#include "hdmi-hstx.h"
+#elif defined(HDMI_DVI)
 #include "hdmi-dvi.h"
 #endif
 
@@ -108,7 +110,11 @@ static Ps2Kbd_Mrmltr ps2(pio1, KBD_CLOCK_PIN, onPs2);
 void __not_in_flash_func(videoCore)() {
     graphics_init();
     multicore_fifo_push_blocking(1);
+#ifdef HDMI_HSTX
+    hdmi_hstx_core_loop();
+#else
     hdmi_dvi_core_loop();
+#endif
 }
 
 bool held(uint8_t code) { return ps2Report.has(code) || usbReport.has(code); }
@@ -160,9 +166,12 @@ void browserText(uint8_t slot, unsigned y, uint8_t color,
     messageText(slot, y, color, line);
 }
 
-bool readRom(const char* path, uint8_t* dst) {
+// missing: set when there is no such file, as opposed to an unusable one.
+bool readRom(const char* path, uint8_t* dst, bool* missing = nullptr) {
     FIL f;
-    if (f_open(&f, path, FA_READ) != FR_OK) return false;
+    const FRESULT r = f_open(&f, path, FA_READ);
+    if (missing) *missing = r == FR_NO_FILE || r == FR_NO_PATH;
+    if (r != FR_OK) return false;
     UINT n = 0;
     const bool ok = f_size(&f) == Machine::RomSize &&
         f_read(&f, dst, Machine::RomSize, &n) == FR_OK && n == Machine::RomSize;
@@ -243,7 +252,9 @@ void saveRomConfig() {
     f_close(&f);
 }
 
-void loadRomConfig() {
+// Returns a message when a ROM from SD was rejected, otherwise nullptr.
+const char* loadRomConfig() {
+    bool badIpl = false, badCgrom = false, missing = false;
     iplFromSd = cgromFromSd = false;
     iplSdPath[0] = cgromSdPath[0] = '\0';
     bool hadConfig = false;
@@ -265,15 +276,17 @@ void loadRomConfig() {
                 if (len && line[len - 1] == '\r') line[len - 1] = '\0';
                 if (!std::strncmp(line, "ipl=", 4)) {
                     const char* v = line + 4;
-                    if (*v && std::strcmp(v, "builtin") && readRom(v, ipl)) {
-                        iplFromSd = true;
-                        copyPath(iplSdPath, v);
+                    if (*v && std::strcmp(v, "builtin")) {
+                        badIpl = !readRom(v, ipl);
+                        iplFromSd = !badIpl;
+                        if (iplFromSd) copyPath(iplSdPath, v);
                     }
                 } else if (!std::strncmp(line, "cgrom=", 6)) {
                     const char* v = line + 6;
-                    if (*v && std::strcmp(v, "builtin") && readRom(v, cgrom)) {
-                        cgromFromSd = true;
-                        copyPath(cgromSdPath, v);
+                    if (*v && std::strcmp(v, "builtin")) {
+                        badCgrom = !readRom(v, cgrom);
+                        cgromFromSd = !badCgrom;
+                        if (cgromFromSd) copyPath(cgromSdPath, v);
                     }
                 }
                 line = end;
@@ -282,15 +295,18 @@ void loadRomConfig() {
     }
     if (!hadConfig) {
         // Backward-compatible drop-in override files in /mz700.
-        if (readRom("0:/mz700/ipl.rom", ipl)) {
+        if (readRom("0:/mz700/ipl.rom", ipl, &missing)) {
             iplFromSd = true;
             copyPath(iplSdPath, "0:/mz700/ipl.rom");
-        }
-        if (readRom("0:/mz700/cgrom.rom", cgrom)) {
+        } else badIpl = !missing;
+        if (readRom("0:/mz700/cgrom.rom", cgrom, &missing)) {
             cgromFromSd = true;
             copyPath(cgromSdPath, "0:/mz700/cgrom.rom");
-        }
+        } else badCgrom = !missing;
     }
+    return badIpl && badCgrom ? "Bad IPL and CGROM files: using built-in"
+         : badIpl ? "Bad IPL ROM file: using built-in"
+         : badCgrom ? "Bad CGROM file: using built-in" : nullptr;
 }
 
 void drawBrowser(uint8_t slot) {
@@ -1086,10 +1102,12 @@ int main() {
     // Built-in ROMs are always present; SD overrides (saved in rom.cfg or
     // dropped in as /mz700/ipl.rom + cgrom.rom) are applied when available.
     romBrowser.romMode = true;
-    if (mountSd()) loadRomConfig();
+    const char* romProblem = nullptr;
+    if (mountSd()) romProblem = loadRomConfig();
     else iplFromSd = cgromFromSd = false;
     applyActiveRoms();
-    if (sdReady) openBrowser("Enter: run MZT/MZF, Esc: monitor, F9: ROMs");
+    if (sdReady) openBrowser(romProblem ? romProblem
+        : "Enter: run MZT/MZF, Esc: monitor, F9: ROMs");
     else {
         browserOpen = false;
         suppressGuest = true;
@@ -1097,12 +1115,17 @@ int main() {
     renderPending = true;
 
     uint64_t lastRender = 0;
+    uint32_t tickRemainder = 0;
     uint64_t deadline = time_us_64();
     while (true) {
         inputTick();
 
         if (running && !uiOpen() && romReady) {
-            uint32_t budget = Machine::CpuHz / 1000u;
+            // CpuHz is not a multiple of 1000: carry the remainder, otherwise
+            // the guest falls behind and the 48 kHz sound loses samples.
+            tickRemainder += Machine::CpuHz % 1000u;
+            uint32_t budget = Machine::CpuHz / 1000u + tickRemainder / 1000u;
+            tickRemainder %= 1000u;
             while (budget) {
                 const unsigned slice = budget > Machine::LineTicks ? Machine::LineTicks : budget;
                 cpu.run(slice);

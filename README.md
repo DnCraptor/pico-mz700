@@ -17,6 +17,7 @@ MZ-700 написано с нуля для этого репозитория.
   I2S-ЦАП (PCM5100A/TDA1387). На платах со съёмным звуковым модулем тип
   выхода определяется прозвонкой выводов при старте; Pico-PC — только PWM,
   Pimoroni Pico DV — только I2S;
+  в сборках `HDMI-HSTX` звук идёт одновременно и по HDMI;
 - клавиатура PS/2 и USB HID (TinyUSB host);
 - кассета MZT/MZF:
   - прямая загрузка машинного кода (attribute 01h) из браузера;
@@ -38,7 +39,13 @@ pico-spec 1.2.39: второй символ пары — первый с инв�
 DC-balanced пары они сбрасывают через ~0.1 с и показывают собственные
 «no signal» цветные полосы (та же проблема решалась в pico-spec).
 
-HDMI-аудио включается явно:
+Сборки `HDMI-HSTX` (`-DHDMI_HSTX=ON`, только RP2350 на Murmulator 2.0 и Olimex
+PICO-PC) выводят HDMI со звуком аппаратным блоком HSTX, тем же драйвером, что в
+pico-mz. Там он держит картинку на дешёвом USB-захвате; сама сборка MZ-700 на
+железе ещё не проверялась. Блок выведен только на GP12–GP19, поэтому для
+остальных плат не годится.
+
+На остальных платах HDMI-аудио формирует PIO и включается явно:
 
 ```powershell
 -DMZ_HDMI_AUDIO=ON
@@ -49,7 +56,7 @@ HDMI-аудио включается явно:
 номером версии, но на дешёвом USB-захвате картинка может пропадать. В релиз
 сборки с `MZ_HDMI_AUDIO=ON` не входят.
 
-Платформа: HDMI-DVI + USB/PS2 keyboard. По умолчанию `PICO_PLATFORM=rp2350`,
+Платформа: HDMI-DVI или HDMI-HSTX + USB/PS2 keyboard. По умолчанию `PICO_PLATFORM=rp2350`,
 `PICO_BOARD=murmulator`, 252 МГц.
 
 ## Сборка
@@ -80,7 +87,8 @@ cmake --build build-m2p1
 
 История изменений: [CHANGELOG.md](CHANGELOG.md).
 
-Имя файла: `<префикс>-mz700-252-HDMI-DVI[-PWM|-I2S][-HDMI-AUDIO]-<версия>.uf2`.
+Имя файла: `<префикс>-mz700-252-HDMI-DVI[-PWM|-I2S][-HDMI-AUDIO]-<версия>.uf2`
+или `<префикс>-mz700-252-HDMI-HSTX[-PWM]-<версия>.uf2`.
 `-PWM` и `-I2S` есть только у плат с принудительным звуком; на `m1`, `m2` и
 `z0` прошивка сама выбирает PWM или I2S при старте. `-HDMI-AUDIO` бывает
 только у отдельных сборок с `-DMZ_HDMI_AUDIO=ON` (в релиз не входят).
@@ -88,24 +96,26 @@ cmake --build build-m2p1
 | Префикс | Плата | Чип | Видео | Звук |
 |---|---|---|---|---|
 | `m1p1`, `m1p2` | Murmulator 1.x | RP2040, RP2350 | HDMI-DVI | PWM/I2S, автоопределение |
-| `m2p1`, `m2p2` | Murmulator 2.0 | RP2040, RP2350 | HDMI-DVI | PWM/I2S, автоопределение |
-| `PCp1`, `PCp2` | Olimex RP2040-PICO-PC | RP2040, RP2350 | HDMI-DVI | PWM |
+| `m2p1`, `m2p2` | Murmulator 2.0 | RP2040, RP2350 | HDMI-DVI; `m2p2` ещё и HDMI-HSTX | PWM/I2S, автоопределение |
+| `PCp1`, `PCp2` | Olimex RP2040-PICO-PC | RP2040, RP2350 | HDMI-DVI; `PCp2` ещё и HDMI-HSTX | PWM |
 | `DVp1`, `DVp2` | Pimoroni Pico DV Demo Base | RP2040, RP2350 | HDMI-DVI | I2S |
 | `z0p1` | Waveshare RP2040-PiZero | RP2040 | HDMI-DVI | PWM/I2S, автоопределение |
 | `z0p2` | Waveshare RP2350-PiZero | RP2350B | HDMI-DVI | PWM/I2S, автоопределение |
 
-Файлы версии 0.2.5 (`bin/Release/`):
+Файлы версии 0.2.6 (`bin/Release/`):
 
-- `m1p1-mz700-252-HDMI-DVI-0.2.5.uf2` — RP2040 / Murmulator 1.x;
-- `m1p2-mz700-252-HDMI-DVI-0.2.5.uf2` — RP2350 / Murmulator 1.x;
-- `m2p1-mz700-252-HDMI-DVI-0.2.5.uf2` — RP2040 / Murmulator 2.0;
-- `m2p2-mz700-252-HDMI-DVI-0.2.5.uf2` — RP2350 / Murmulator 2.0;
-- `PCp1-mz700-252-HDMI-DVI-PWM-0.2.5.uf2` — RP2040 / Olimex PICO-PC;
-- `PCp2-mz700-252-HDMI-DVI-PWM-0.2.5.uf2` — RP2350 / Olimex PICO-PC;
-- `DVp1-mz700-252-HDMI-DVI-I2S-0.2.5.uf2` — RP2040 / Pimoroni Pico DV;
-- `DVp2-mz700-252-HDMI-DVI-I2S-0.2.5.uf2` — RP2350 / Pimoroni Pico DV;
-- `z0p1-mz700-252-HDMI-DVI-0.2.5.uf2` — RP2040 / Waveshare RP2040-PiZero;
-- `z0p2-mz700-252-HDMI-DVI-0.2.5.uf2` — RP2350B / Waveshare RP2350-PiZero.
+- `m1p1-mz700-252-HDMI-DVI-0.2.6.uf2` — RP2040 / Murmulator 1.x;
+- `m1p2-mz700-252-HDMI-DVI-0.2.6.uf2` — RP2350 / Murmulator 1.x;
+- `m2p1-mz700-252-HDMI-DVI-0.2.6.uf2` — RP2040 / Murmulator 2.0;
+- `m2p2-mz700-252-HDMI-DVI-0.2.6.uf2` — RP2350 / Murmulator 2.0;
+- `m2p2-mz700-252-HDMI-HSTX-0.2.6.uf2` — то же, HDMI со звуком;
+- `PCp1-mz700-252-HDMI-DVI-PWM-0.2.6.uf2` — RP2040 / Olimex PICO-PC;
+- `PCp2-mz700-252-HDMI-DVI-PWM-0.2.6.uf2` — RP2350 / Olimex PICO-PC;
+- `PCp2-mz700-252-HDMI-HSTX-PWM-0.2.6.uf2` — то же, HDMI со звуком;
+- `DVp1-mz700-252-HDMI-DVI-I2S-0.2.6.uf2` — RP2040 / Pimoroni Pico DV;
+- `DVp2-mz700-252-HDMI-DVI-I2S-0.2.6.uf2` — RP2350 / Pimoroni Pico DV;
+- `z0p1-mz700-252-HDMI-DVI-0.2.6.uf2` — RP2040 / Waveshare RP2040-PiZero;
+- `z0p2-mz700-252-HDMI-DVI-0.2.6.uf2` — RP2350B / Waveshare RP2350-PiZero.
 
 > RP2040: в 264 КБ SRAM не помещаются два 64-КБ кадра, поэтому используется
 > один буфер кадра; возможны разрывы при обновлении экрана. RP2350 использует
@@ -142,8 +152,8 @@ cmake -S . -B build-rp2350 -G Ninja -DCMAKE_BUILD_TYPE=Release `
 - `Apply and reset` — применить и перезапустить монитор;
 - `Back` — выйти (изменения применяются, если они были).
 
-Выбор сохраняется в `/mz700/rom.cfg`. Если файл отсутствует/неверного размера,
-используется встроенный ROM. Для обратной совместимости `/mz700/ipl.rom` и
+Выбор сохраняется в `/mz700/rom.cfg`. Если файл отсутствует или неверного размера,
+используется встроенный ROM, а строка состояния браузера при старте сообщает об этом. Для обратной совместимости `/mz700/ipl.rom` и
 `/mz700/cgrom.rom` автоматически подхватываются, если `rom.cfg` ещё нет.
 
 ## Управление
@@ -185,8 +195,8 @@ Z80. Дополнительно в хост-тестах реальные ROM `1
 через эмуляцию кассеты и запускает программу.
 
 На железе (Murmulator 2.0, RP2350) работала сборка 0.2.3: стабильная картинка
-на USB-захвате с legacy DVI-парами. Сборка 0.2.5, включая звук и Ctrl+Alt+Del,
-на железе ещё не запускалась; остальные платы и чипы тоже не проверялись.
+на USB-захвате с legacy DVI-парами. Сборка 0.2.6, включая звук, HDMI-HSTX и
+Ctrl+Alt+Del, на железе ещё не запускалась; остальные платы и чипы тоже не проверялись.
 
 ## Ограничения
 
@@ -194,18 +204,18 @@ Z80. Дополнительно в хост-тестах реальные ROM `1
 - запись на ленту и сохранение MZT из монитора не реализованы;
 - прямая загрузка поддерживает только машинный код (`attribute 01h`);
 - имена файлов в браузере ограничены 63 символами, лента — 64 записями;
-- HDMI-аудио опционально и несовместимо с некоторыми USB-захватами;
+- HDMI-аудио в сборках `-HDMI-AUDIO` несовместимо с некоторыми USB-захватами;
 - поддержка PCG-700 регистров E010-E012 базовая.
 
 ## TODO
 
 | Что | Почему | Где |
 |---|---|---|
-| VGA, TV, TV-SOFT, TFT-ST7789, TFT-ILI9341 | не поддерживаются: CMake намеренно принимает только HDMI_DVI и KBDUSB, остальные драйверы не подключены | `CMakeLists.txt:127` |
-| старый HDMI-драйвер (`HDMI`, не `HDMI_DVI`) | то же ограничение CMake; используется только `drivers/hdmi-dvi` | `CMakeLists.txt:127` |
+| VGA, TV, TV-SOFT, TFT-ST7789, TFT-ILI9341 | не поддерживаются: CMake намеренно принимает только HDMI_DVI или HDMI_HSTX и KBDUSB, остальные драйверы не подключены | `CMakeLists.txt` |
+| старый HDMI-драйвер (`HDMI`, не `HDMI_DVI`) | то же ограничение CMake; используются `drivers/hdmi-dvi` и `drivers/hdmi-hstx` | `CMakeLists.txt` |
 | `MZ_HDMI_640=OFF` (800×600@60, 400 МГц) | A/B-опция, в релиз не входит и на железе не проверялась | `CMakeLists.txt:58-65` |
-| `MZ_HDMI_AUDIO=ON` | легальные TMDS-пары сбрасываются дешёвым USB-захватом, звук по HDMI на железе не проверялся; сборка остаётся опциональной | `drivers/hdmi-dvi/hdmi-dvi.c:199` |
-| Предупреждения компилятора отключены | исторически (`-w`); потенциально опасные места не разбирались | `CMakeLists.txt:215` |
+| `MZ_HDMI_AUDIO=ON` | легальные TMDS-пары сбрасываются дешёвым USB-захватом, звук по HDMI на железе не проверялся; сборка остаётся опциональной; на `m2p2` и `PCp2` её заменяет `HDMI-HSTX` | `drivers/hdmi-dvi/hdmi-dvi.c` |
+| `HDMI-HSTX` | проверить на железе: картинка на захвате и звук по HDMI | `drivers/hdmi-hstx` |
 
 ## Лицензия и благодарности
 
@@ -215,6 +225,9 @@ Z80. Дополнительно в хост-тестах реальные ROM `1
 лицензиям. Аппаратное поведение MZ-700 сверялось с монитором 1Z-013A и
 документацией sharpmz.org. Решение с legacy TMDS-парами и диагностика
 USB-захвата — из pico-spec (`C:\Pico\murmulator\Cross\pico-spec`, 1.2.39).
+
+Вывод HDMI на HSTX (`drivers/hdmi-hstx`) — из murm386, основан на frank-quake2 и
+pico_hdmi (`drivers/hdmi-hstx/LICENSE.pico_hdmi`).
 
 Файлы `roms/ipl.rom` (монитор Sharp `1Z-013A`) и `roms/cgrom.rom` (CGROM
 `MZ7CGint`) вшиты для готовности «из коробки»; права на них принадлежат

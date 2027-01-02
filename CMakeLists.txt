@@ -29,7 +29,20 @@ set(PICO_BOARD "murmulator" CACHE STRING "Board type")
 #set(SOFTTV ON)
 #set(TV_NTSC ON)
 #set(VGA_DRV ON)
-set(HDMI_DVI ON)
+# HDMI со звуком на блоке HSTX. Он есть только в RP2350 и выведен на GP12-GP19,
+# где HDMI у Murmulator 2.0 и Olimex PICO-PC.
+option(HDMI_HSTX "HDMI with audio by the HSTX block of RP2350" OFF)
+IF(HDMI_HSTX)
+    IF(NOT PICO_PLATFORM MATCHES "^rp2350")
+        message(FATAL_ERROR "HDMI_HSTX requires RP2350")
+    ENDIF()
+    IF(NOT PICO_BOARD MATCHES "^(murmulator2|olimex-pico-pc)$")
+        message(FATAL_ERROR "${PICO_BOARD}: HDMI is not on the HSTX pins GPIO12-19")
+    ENDIF()
+    set(HDMI_DVI OFF)
+ELSE()
+    set(HDMI_DVI ON)
+ENDIF()
 
 #ignored for HDMI
 #set(CPU_MHZ 366)
@@ -44,14 +57,13 @@ set(CPU_MHZ 400)
 #set(CPU_MHZ 500)
 #set(CPU_MHZ 520)
 
-set (PORT_VERSION "0.2.5")
+set (PORT_VERSION "0.2.6")
 
 # Olimex RP2040-PICO-PC: единственный видеовыход — HDMI (libdvi).
 IF(${PICO_BOARD} MATCHES "olimex-pico-pc")
     SET(RGB_TV OFF)
     SET(SOFTTV OFF)
     SET(VGA_DRV OFF)
-    SET(HDMI_DVI ON)
 ENDIF()
 
 # MZ-700: 640x480@60 is the default; 800x600 is retained for A/B tests.
@@ -64,6 +76,9 @@ IF(HDMI_DVI)
         SET(CPU_MHZ 400)
     ENDIF()
     message(STATUS ">>> HDMI_DVI: CPU_MHZ=${CPU_MHZ}")
+ENDIF()
+IF(HDMI_HSTX)
+    SET(CPU_MHZ 252) # 252 / 2 = 126 МГц для HSTX
 ENDIF()
 # TODO: 2040
 IF(RGB_TV)
@@ -107,6 +122,7 @@ add_subdirectory(drivers/nespad)
 add_subdirectory(drivers/fatfs)
 add_subdirectory(drivers/sdcard)
 add_subdirectory(drivers/vga-nextgen)
+add_subdirectory(drivers/hdmi-hstx)
 add_subdirectory(drivers/st7789)
 add_subdirectory(drivers/hdmi)
 add_subdirectory(drivers/tv)
@@ -122,9 +138,9 @@ add_subdirectory(drivers/psram)
 
 #target_compile_definitions(${PROJECT_NAME} PRIVATE VGA)
 
-# Sharp MZ-700 firmware: RP2040/RP2350 HDMI-DVI + USB keyboard.
-if(NOT HDMI_DVI OR RGB_TV OR SOFTTV OR TFT OR HDMI OR NOT KBDUSB)
-    message(FATAL_ERROR "pico-mz700 supports HDMI_DVI and KBDUSB")
+# Sharp MZ-700 firmware: HDMI-DVI or HDMI-HSTX + USB keyboard.
+if(NOT (HDMI_DVI OR HDMI_HSTX) OR RGB_TV OR SOFTTV OR TFT OR HDMI OR NOT KBDUSB)
+    message(FATAL_ERROR "pico-mz700 supports HDMI_DVI or HDMI_HSTX, and KBDUSB")
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/MzZ80.cmake")
@@ -212,7 +228,6 @@ target_compile_options(${PROJECT_NAME} PUBLIC
         -Wno-error=implicit-fallthrough=
         -Wno-error=stringop-truncation
         -Wno-error=restrict
-        -w
 )
 endif ()
 
@@ -235,6 +250,9 @@ if (IPO_SUPPORTED)
     # unit outside LTO; the emulator and all hot paths remain LTO-enabled.
     set_source_files_properties(
         "${PICO_SDK_PATH}/src/rp2_common/pico_stdio/stdio.c"
+        # То же на RP2040: __wrap_remquo и __wrap_remquof.
+        "${PICO_SDK_PATH}/src/rp2_common/pico_double/double_math.c"
+        "${PICO_SDK_PATH}/src/rp2_common/pico_float/float_math.c"
         PROPERTIES COMPILE_OPTIONS "-fno-lto"
     )
 else()
@@ -296,10 +314,6 @@ endif()
 # в src/pico/MzBoot.cpp), если плата не задаёт AUDIO_FORCE_PWM/I2S.
 # AUDIO_PWM определять НЕЛЬЗЯ — иначе в драйвере audio включается ветка
 # AUDIO_PWM_PIN и i2s_init() не настраивает PIO.
-IF(CS4334)
-    target_compile_definitions(${PROJECT_NAME} PRIVATE I2S_CS4334)
-    SET(BUILD_NAME "${BUILD_NAME}-CS4334")
-ENDIF()
 # Olimex RP2040-PICO-PC: PWM является единственным допустимым звуковым
 # выходом (I2S на этой плате не разведён). Аппаратный DVI clock на PIO,
 # поэтому PWM-каналы GP27/GP28 свободны для звука.
@@ -315,6 +329,7 @@ ENDIF()
 
 # Принудительный выбор звука попадает в имя файла суффиксом после видео:
 # <board>-mz700-<mhz>-HDMI-DVI[-PWM|-I2S][-HDMI-AUDIO]-<version>.uf2
+# <board>-mz700-<mhz>-HDMI-HSTX[-PWM]-<version>.uf2
 SET(MZ_AUDIO_SUFFIX "")
 IF(AUDIO_FORCE_PWM)
     target_compile_definitions(${PROJECT_NAME} PRIVATE AUDIO_FORCE_PWM)
@@ -383,6 +398,20 @@ ELSEIF(HDMI_DVI)
         SET(BUILD_NAME "${BUILD_NAME}-HDMI-AUDIO")
     ENDIF()
     SET(BUILD_NAME "${BUILD_NAME}-${PORT_VERSION}")
+ELSEIF(HDMI_HSTX)
+    # Выводы каналов 0, 1, 2 от GP12, по цифре на канал начиная с младшей.
+    IF(${PICO_BOARD} MATCHES "olimex-pico-pc")
+        SET(HSTX_LANE_PINS 0x462u)
+    ELSE()
+        SET(HSTX_LANE_PINS 0x642u)
+    ENDIF()
+    target_compile_definitions(${PROJECT_NAME} PRIVATE
+        HDMI_HSTX
+        HSTX_LANE_PINS=${HSTX_LANE_PINS}
+        MZ_HDMI_AUDIO=1
+    )
+    target_link_libraries(${PROJECT_NAME} PRIVATE hdmi-hstx)
+    SET(BUILD_NAME "${BUILD_NAME}-HDMI-HSTX${MZ_AUDIO_SUFFIX}-${PORT_VERSION}")
 ELSEIF(SOFTTV)
     target_compile_definitions(${PROJECT_NAME} PRIVATE SOFTTV)
     target_link_libraries(${PROJECT_NAME} PRIVATE tv-software)

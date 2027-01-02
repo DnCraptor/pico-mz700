@@ -23,8 +23,8 @@ static inline void graphics_set_bgcolor(uint32_t color888) {
     (void)color888;
 }
 
-// RP2040: РїСѓР±Р»РёРєР°С†РёСЏ РІРёРґРµРѕРїР°РјСЏС‚Рё Рё СЂРµРіРёСЃС‚СЂРѕРІ РљРѕСЂРІРµС‚Р° РґР»СЏ РїСЂСЏРјРѕРіРѕ
-// РїРѕСЃС‚СЂРѕС‡РЅРѕРіРѕ СЂРµРЅРґРµСЂРёРЅРіР° РЅР° core1 Р±РµР· РїРѕР»РЅРѕСЌРєСЂР°РЅРЅРѕРіРѕ framebuffer.
+// RP2040: публикация видеопамяти и регистров Корвета для прямого
+// построчного рендеринга на core1 без полноэкранного framebuffer.
 void graphics_set_korvet_source(
         const uint8_t* plane0, const uint8_t* plane1,
         const uint8_t* plane2, const uint8_t* symbols,
@@ -32,11 +32,11 @@ void graphics_set_korvet_source(
         const uint8_t* palette, const uint8_t* lut,
         bool wide_char_mode, bool show_border);
 
-// Р¦РёРєР» РєРѕРґРёСЂРѕРІР°РЅРёСЏ СЃС‚СЂРѕРє. Р—Р°РЅРёРјР°РµС‚ СЏРґСЂРѕ С†РµР»РёРєРѕРј Рё РЅРµ РІРѕР·РІСЂР°С‰Р°РµС‚СЃСЏ.
+// Цикл кодирования строк. Занимает ядро целиком и не возвращается.
 void hdmi_dvi_core_loop(void);
 
-// РџРµСЂРµРґР°С‚СЊ РѕРґРёРЅ СЃС‚РµСЂРµРѕРѕС‚СЃС‡С‘С‚ 16+16 Р±РёС‚ РІ HDMI audio ring.
-// Р”Рѕ РёРЅРёС†РёР°Р»РёР·Р°С†РёРё DVI РѕС‚СЃС‡С‘С‚ Р±РµР·РѕРїР°СЃРЅРѕ РѕС‚Р±СЂР°СЃС‹РІР°РµС‚СЃСЏ.
+// Передать один стереоотсчёт 16+16 бит в HDMI audio ring.
+// До инициализации DVI отсчёт безопасно отбрасывается.
 void hdmi_dvi_push_audio_sample(int16_t left, int16_t right);
 
 // Mono PCM at exactly 48 kHz, duplicated to both HDMI channels.
