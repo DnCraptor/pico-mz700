@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-#include "mz700/Machine.h"
+#include "mz/Machine.h"
 
 namespace mz700 {
 struct InputReport {
@@ -14,12 +14,17 @@ struct InputReport {
         return false;
     }
 };
+} // namespace mz700
 
-// Sharp MZ-700 keyboard matrix: 10 rows (selected by PPI PA0..3) x 8 bits,
-// active-low in hardware. Values below are USB HID usages on a PC keyboard.
-inline void applyInput(Machine& m, const InputReport& ps2, const InputReport& usb) {
-    constexpr uint8_t matrix[10][8] = {
-        // CR, ':', ';', -, Alpha, down/£, Graph, '_'
+namespace mz {
+using InputReport = mz700::InputReport;
+
+// Sharp MZ-700 / MZ-800 keyboard matrices: 10 columns (selected by PPI
+// PA0..3) x 8 bits, active-low in hardware.  Values are USB HID usages.
+inline void applyInput(Machine& m, const InputReport& ps2,
+                       const InputReport& usb, bool mz800) {
+    static constexpr uint8_t base[10][8] = {
+        // CR, ':', ';', -, Alpha, down/?, Graph, '_'
         {0x28, 0x00, 0x00, 0x00, 0x2b, 0x00, 0x29, 0x4b},
         // -, -, -, ']', '[', '@', Z, Y
         {0x00, 0x00, 0x00, 0x30, 0x2f, 0x35, 0x1d, 0x1c},
@@ -45,15 +50,26 @@ inline void applyInput(Machine& m, const InputReport& ps2, const InputReport& us
     const bool ctrl = held(0xe0) || held(0xe4);
     for (unsigned row = 0; row < 10; ++row) {
         for (unsigned bit = 0; bit < 8; ++bit) {
-            bool down = matrix[row][bit] && held(matrix[row][bit]);
+            uint8_t hid = base[row][bit];
+            // MZ-800-specific keys in column 0: TAB, ALPHA, DOWN_ARROW,
+            // GRAPH and BLANK.  Keep the same physical positions as the
+            // MZ-700 table where the keys exist on both machines.
+            if (mz800 && row == 0) {
+                if (bit == 3) hid = 0x2b;      // TAB
+                else if (bit == 4) hid = 0x39; // ALPHA -> CapsLock
+                else if (bit == 5) hid = 0x4a; // DOWN_ARROW glyph
+                else if (bit == 6) hid = 0x29; // GRAPH -> Esc
+                else if (bit == 7) hid = 0x4b; // BLANK
+            }
+            bool down = hid && held(hid);
             // Natural aliases that MAME maps in the same matrix position.
             if (row == 0 && bit == 4) down |= held(0x3f); // F6 = Alpha
             if (row == 0 && bit == 6) down |= held(0x40); // F7 = Graph
             if (row == 0 && bit == 1) down |= held(0x34) || (held(0x33) && shift); // ':' / '*'
             if (row == 0 && bit == 2) down |= held(0x33) && !shift; // ';' / '+'
-            if (row == 0 && bit == 7) down |= held(0x2d) && shift; // '_' via Shift+Minus
-            if (row == 1 && bit == 5) down |= held(0x32) && shift; // '@' via Shift+2
-            if (row == 6 && bit == 7) down |= held(0x4e); // PageDown = backslash key
+            if (row == 0 && bit == 7) down |= held(0x2d) && shift; // '_' / BLANK
+            if (row == 1 && bit == 5) down |= (held(0x32) || (held(0x1f) && shift)) && shift; // '@' via Shift+2
+            if (row == 6 && bit == 7) down |= held(0x4e); // PageDown = backslash
             if (row == 7 && bit == 1) down |= (held(0x38) && shift) || held(0x4d); // '?' / End
             if (row == 7 && bit == 0) down |= held(0x38) && !shift;
             if (row == 7 && bit == 6) down |= held(0x2a); // Backspace = DEL/HOME
@@ -64,4 +80,12 @@ inline void applyInput(Machine& m, const InputReport& ps2, const InputReport& us
         }
     }
 }
+} // namespace mz
+
+namespace mz700 {
+// Backward compatibility for older MZ-700-only callers.
+inline void applyInput(Machine& m, const InputReport& ps2,
+                       const InputReport& usb) {
+    mz::applyInput(m, ps2, usb, false);
 }
+} // namespace mz700

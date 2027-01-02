@@ -222,12 +222,24 @@ static inline uint16_t mz_legacy_tmds_symbol(uint8_t d8) {
 static inline uint16_t mz_legacy_second(uint16_t a) {
     return (a ^ 0x0ffu) & 0x3ffu;
 }
-static uint32_t mz_legacy_pairs[8][3];
+static uint32_t mz_legacy_pairs[16][3];
 static void build_legacy_pairs(void) {
-    for (unsigned c = 0; c < 8; ++c) {
-        const uint16_t b = mz_legacy_tmds_symbol((c & 1u) ? 0xff : 0);
-        const uint16_t g = mz_legacy_tmds_symbol((c & 4u) ? 0xff : 0);
-        const uint16_t r = mz_legacy_tmds_symbol((c & 2u) ? 0xff : 0);
+    const unsigned colors = mz_video_palette16 ? 16u : 8u;
+    for (unsigned c = 0; c < colors; ++c) {
+        uint8_t br, gr, rr;
+        if (mz_video_palette16) {
+            const uint32_t rgb = mz_igrb_rgb888[c];
+            rr = (uint8_t)(rgb >> 16);
+            gr = (uint8_t)(rgb >> 8);
+            br = (uint8_t)rgb;
+        } else {
+            br = (c & 1u) ? 0xff : 0;
+            rr = (c & 2u) ? 0xff : 0;
+            gr = (c & 4u) ? 0xff : 0;
+        }
+        const uint16_t b = mz_legacy_tmds_symbol(br);
+        const uint16_t g = mz_legacy_tmds_symbol(gr);
+        const uint16_t r = mz_legacy_tmds_symbol(rr);
         mz_legacy_pairs[c][0] = b | ((uint32_t)mz_legacy_second(b) << 10);
         mz_legacy_pairs[c][1] = g | ((uint32_t)mz_legacy_second(g) << 10);
         mz_legacy_pairs[c][2] = r | ((uint32_t)mz_legacy_second(r) << 10);
@@ -238,8 +250,9 @@ static void __not_in_flash_func(mz_tmds_encode_pairs_legacy)(
     uint32_t* const bdst = out;
     uint32_t* const gdst = out + pairs;
     uint32_t* const rdst = out + 2u * pairs;
+    const unsigned mask = mz_video_palette16 ? 15u : 7u;
     for (unsigned i = 0; i < pairs; ++i) {
-        const unsigned c = packed[i] & 7u;
+        const unsigned c = packed[i] & mask;
         bdst[i] = mz_legacy_pairs[c][0];
         gdst[i] = mz_legacy_pairs[c][1];
         rdst[i] = mz_legacy_pairs[c][2];
@@ -810,6 +823,38 @@ void __not_in_flash_func(hdmi_dvi_core_loop)(void) {
             }
 
             if (mz_frame) {
+#if defined(MZ_HDMI_AUDIO)
+                if (mz_video_palette16) {
+                    // MZ-800 16-colour IGRB frame: legal TMDS palette encoding.
+                    // (Without MZ_HDMI_AUDIO the legacy pair encoder handles
+                    // 16 colours via the extended table, keeping compatibility
+                    // with cheap USB 2.0 capture devices.)
+                    video_fill_u8(line_buf, 0, sizeof(line_buf));
+                    const int mz_y = y - BORDER_Y;
+                    if (mz_y >= 0 && mz_y < PICTURE_H) {
+                        const uint8_t* row = mz_frame + (unsigned)mz_y * MZ_VIDEO_STRIDE;
+                        uint8_t* out = line_buf + BORDER_X;
+                        for (unsigned i = 0; i < MZ_VIDEO_STRIDE; ++i) {
+                            const uint8_t b = row[i];
+                            out[2u * i] = mz_igrb_rgb222[b & 15u];
+                            out[2u * i + 1u] = mz_igrb_rgb222[(b >> 4) & 15u];
+                        }
+                    }
+#ifdef PICO_RP2040
+                    vector_ensure_blank_tmds_buffer(tmdsbuf);
+                    tmds_encode_palette_data_span(
+                        (const uint32_t*)(line_buf + BORDER_X),
+                        tmds_palette, tmdsbuf, DVI_FRAME_WIDTH,
+                        (size_t)BORDER_X, (size_t)PICTURE_W, 6);
+#else
+                    tmds_encode_palette_data(
+                        (const uint32_t*)line_buf, tmds_palette,
+                        tmdsbuf, DVI_FRAME_WIDTH, 6);
+#endif
+                    queue_add_blocking_u32(&dvi0.q_tmds_valid, &tmdsbuf);
+                    continue;
+                }
+#endif
                 const int mz_y = y - BORDER_Y;
                 if (mz_y < 0 || mz_y >= PICTURE_H) {
                     copy_words(tmdsbuf, blank_tmds, TMDS_WORDS);

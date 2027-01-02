@@ -5,9 +5,10 @@
 #include "Tape.h"
 #include "Pit8253.h"
 #include "Beeper.h"
+#include "mz/Machine.h"
 
 namespace mz700 {
-class Machine {
+class Machine : public mz::Machine {
 public:
     // The platform sends 640 pixels per row; MZ-700 produces 320 and each
     // logical pixel is doubled horizontally.
@@ -23,50 +24,53 @@ public:
     // Keep cassette/PIT sampling accurate while batching most machine time.
     static constexpr unsigned SyncTicks = 16;
 
-    // ROM storage is owned by the caller and must remain valid.
-    void setRoms(const uint8_t* ipl, const uint8_t* font);
-    void powerOn();
-    bool bootTape(uint16_t& entry, uint16_t& stack);
+    mz::Model model() const override { return mz::Model::Mz700; }
+    const char* modelName() const override { return "MZ-700"; }
+    size_t romSize() const override { return RomSize; }
 
-    Tape& tape() { return tape_; }
+    // ROM storage is owned by the caller and must remain valid.
+    void setRoms(const uint8_t* ipl, const uint8_t* font) override;
+    void powerOn() override;
+    bool bootTape(uint16_t& entry, uint16_t& stack) override;
+
+    Tape& tape() override { return tape_; }
     const Tape& tape() const { return tape_; }
 
-    struct MemoryPage { const uint8_t* read; uint8_t* write; };
-    MemoryPage memoryPage(unsigned page);
-    uint8_t read(uint16_t address);
-    void write(uint16_t address, uint8_t value);
-    uint8_t in(uint16_t port);
-    void out(uint16_t port, uint8_t value);
+    mz::MemoryPage memoryPage(unsigned page) override;
+    uint8_t read(uint16_t address) override;
+    void write(uint16_t address, uint8_t value) override;
+    uint8_t in(uint16_t port) override;
+    void out(uint16_t port, uint8_t value) override;
 
-    void key(unsigned row, unsigned bit, bool pressed);
-    void releaseKeys();
+    void key(unsigned row, unsigned bit, bool pressed) override;
+    void releaseKeys() override;
 
-    void advance(unsigned ticks);
-    bool irqActive() const { return pit_.output(2) && (pcOut_ & 0x04); }
-    bool takeReset() { return false; }
+    void advance(unsigned ticks) override;
+    bool irqActive() const override { return pit_.output(2) && (pcOut_ & 0x04); }
+    bool takeReset() override { return false; }
 
-    bool takeFrame() {
+    bool takeFrame() override {
         const bool f = frameFlag_;
         frameFlag_ = false;
         return f;
     }
-    uint32_t frameTick() const { return phase_ / 5u; }
+    uint32_t frameTick() const override { return phase_ / 5u; }
 
     // Native indexed scanline, 640 pixels (each 320-pixel source doubled).
     // Call with CPU stopped or serialize access on the platform side.
-    void renderLine(unsigned y, uint8_t* dst) const;
+    void renderLine(unsigned y, uint8_t* dst) const override;
     // Packed BRG nibbles two pixels per byte, 320 bytes per row.
-    void renderPackedLine(unsigned y, uint8_t* dst) const;
-    void invalidateVideo();
-    bool takeVideoDirty(unsigned y, unsigned slot) {
+    void renderPackedLine(unsigned y, uint8_t* dst) const override;
+    void invalidateVideo() override;
+    bool takeVideoDirty(unsigned y, unsigned slot) override {
         const uint8_t bit = uint8_t(1u << slot);
         const bool dirty = (videoDirty_[y] & bit) != 0;
         videoDirty_[y] &= uint8_t(~bit);
         return dirty;
     }
 
-    using AudioSink = void (*)(int16_t);
-    void setAudioSink(AudioSink sink) { audioSink_ = sink; }
+    void setAudioSink(AudioSink sink) override { audioSink_ = sink; }
+    using mz::Machine::AudioSink;
 
 private:
     const uint8_t* ipl_ = nullptr;

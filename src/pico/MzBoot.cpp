@@ -1,5 +1,5 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
-// Sharp MZ-700 firmware boot/menu/platform loop for RP2040 and RP2350.
+// Sharp MZ-700 / MZ-800 firmware boot/menu/platform loop for RP2040/RP2350.
 #include <cstring>
 #include <pico/stdlib.h>
 #include <pico/multicore.h>
@@ -18,8 +18,9 @@
 #include "graphics.h"
 #include "audio.h"
 #include "ps2kbd_mrmltr.h"
-#include "mz700/Cpu.h"
+#include "mz/Cpu.h"
 #include "mz700/Machine.h"
+#include "mz800/Machine.h"
 #include "MzInput.h"
 #include "MzPackedVideo.h"
 #include "MzTapeBrowser.h"
@@ -36,23 +37,48 @@ extern const uint8_t embedded_ipl[Machine::RomSize];
 extern const uint8_t embedded_cgrom[Machine::RomSize];
 }
 
-namespace {
-using mz700::Machine;
-using mz700::InputReport;
+// Selected at boot in main() from /mz700/machine.cfg and read by the video
+// drivers (see MzPackedVideo.h).
+extern "C" {
+bool mz_video_palette16 = false;
+}
 
-static Machine machine;
-static mz700::Cpu cpu(machine);
+namespace {
+using InputReport = mz700::InputReport;
+constexpr unsigned Mz700RomSize = 4096;
+constexpr unsigned Mz800RomSize = 16384;
+// RP2040 (264 KiB SRAM) cannot hold both machine cores next to the frame
+// buffers: MZ-800 support is available on RP2350 boards only.
+#if PICO_RP2040
+constexpr bool Mz800Supported = false;
+#else
+constexpr bool Mz800Supported = true;
+#endif
+constexpr const char* MachineConfigPath = "0:/mz700/machine.cfg";
+constexpr const char* Mz800RomPath = "0:/mz800/mz800.rom";
+
+static mz700::Machine machine700;
+static mz::Cpu cpu700(machine700);
+#if !PICO_RP2040
+static mz800::Machine machine800;
+static mz::Cpu cpu800(machine800);
+static uint8_t mz800Rom[Mz800RomSize];
+#endif
+static mz::Machine* machine = &machine700;
+static mz::Cpu* cpu = &cpu700;
+static bool machine800Selected = false;
 static FATFS fs;
 static bool sdReady = false;
-static uint8_t ipl[Machine::RomSize], cgrom[Machine::RomSize];
-static bool iplFromSd = false, cgromFromSd = false;
+static uint8_t ipl[Mz700RomSize], cgrom[Mz700RomSize];
+static bool iplFromSd = false, cgromFromSd = false, mz800RomLoaded = false;
 static char iplSdPath[mz700::TapeBrowser::PathCapacity]{};
 static char cgromSdPath[mz700::TapeBrowser::PathCapacity]{};
+static char mz800RomStatus[79] = "";
 static FIL tapeFile;
 static bool tapeFileOpen = false;
 static char mountedTape[mz700::TapeBrowser::PathCapacity]{};
-static_assert(Machine::Height == MZ_VIDEO_HEIGHT, "MZ-700 video height mismatch");
-static_assert(Machine::Width / 2 == MZ_VIDEO_STRIDE, "MZ-700 video stride mismatch");
+static_assert(mz::VideoHeight == MZ_VIDEO_HEIGHT, "video height mismatch");
+static_assert(mz::VideoStride == MZ_VIDEO_STRIDE, "video stride mismatch");
 #if PICO_RP2040
 // RP2040 SRAM cannot hold two 64 KiB packed frames next to the 64 KiB RAM.
 // Use a single scanout buffer; a frame may tear while it is being updated.
@@ -77,6 +103,9 @@ static char romStatus[79] = "";
 static bool romMenuOpen = false, romPickOpen = false, romPickIpl = true;
 static bool romDirty = false;
 static unsigned romMenuSel = 0;
+static bool machineMenuOpen = false;
+static unsigned machineMenuSel = 0;
+static char machineStatus[79] = "";
 static uint32_t oldUiKeys = 0;
 constexpr unsigned RomMenuItemCount = 7;
 
@@ -171,14 +200,14 @@ void browserText(uint8_t slot, unsigned y, uint8_t color,
 }
 
 // missing: set when there is no such file, as opposed to an unusable one.
-bool readRom(const char* path, uint8_t* dst, bool* missing = nullptr) {
+bool readRom(const char* path, uint8_t* dst, size_t size, bool* missing = nullptr) {
     FIL f;
     const FRESULT r = f_open(&f, path, FA_READ);
     if (missing) *missing = r == FR_NO_FILE || r == FR_NO_PATH;
     if (r != FR_OK) return false;
     UINT n = 0;
-    const bool ok = f_size(&f) == Machine::RomSize &&
-        f_read(&f, dst, Machine::RomSize, &n) == FR_OK && n == Machine::RomSize;
+    const bool ok = f_size(&f) == size &&
+        f_read(&f, dst, size, &n) == FR_OK && n == size;
     f_close(&f);
     return ok;
 }
@@ -215,7 +244,10 @@ bool readBrowserPage(mz700::TapeBrowser& b) {
 bool mountSd() {
     f_mount(nullptr, "0:", 1);
     sdReady = f_mount(&fs, "0:", 1) == FR_OK;
-    if (sdReady) f_mkdir("0:/mz700");
+    if (sdReady) {
+        f_mkdir("0:/mz700");
+        f_mkdir("0:/mz800");
+    }
     return sdReady;
 }
 
@@ -224,16 +256,94 @@ void copyPath(char* dst, const char* src) {
     dst[mz700::TapeBrowser::PathCapacity - 1] = '\0';
 }
 
+void loadMachineConfig() {
+    machine800Selected = false;
+    if (!Mz800Supported || !sdReady) return;
+    FIL f;
+    if (f_open(&f, MachineConfigPath, FA_READ) != FR_OK) return;
+    char buf[64];
+    UINT n = 0;
+    const FRESULT r = f_read(&f, buf, sizeof buf - 1, &n);
+    f_close(&f);
+    if (r != FR_OK) return;
+    buf[n] = '\0';
+    char* line = buf;
+    while (*line) {
+        char* end = line;
+        while (*end && *end != '\n') ++end;
+        if (*end) *end++ = '\0';
+        const size_t len = std::strlen(line);
+        if (len && line[len - 1] == '\r') line[len - 1] = '\0';
+        if (!std::strncmp(line, "machine=", 8)) {
+            const char* v = line + 8;
+            if (std::strcmp(v, "mz800") == 0) machine800Selected = true;
+        }
+        line = end;
+    }
+}
+
+void saveMachineConfig() {
+    if (!sdReady) return;
+    FIL f;
+    if (f_open(&f, MachineConfigPath, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return;
+    const char* text = machine800Selected ? "machine=mz800\n" : "machine=mz700\n";
+    UINT wrote = 0;
+    f_write(&f, text, std::strlen(text), &wrote);
+    f_close(&f);
+}
+
+// Loads the MZ-800 16 KiB combined monitor/CGROM dump from the SD card.
+// Returns a short status message when missing/rejected, nullptr on success.
+const char* loadMz800Rom() {
+    mz800RomLoaded = false;
+    mz800RomStatus[0] = '\0';
+    if (!Mz800Supported) {
+        std::strcpy(mz800RomStatus, "MZ-800 requires RP2350");
+        return mz800RomStatus;
+    }
+#if !PICO_RP2040
+    if (!sdReady) {
+        std::strcpy(mz800RomStatus, "SD card not mounted");
+        return mz800RomStatus;
+    }
+    bool missing = false;
+    if (readRom(Mz800RomPath, mz800Rom, sizeof mz800Rom, &missing)) {
+        mz800RomLoaded = true;
+        return nullptr;
+    }
+    std::strcpy(mz800RomStatus,
+                missing ? "mz800.rom not found in /mz800"
+                        : "mz800.rom must be 16384 bytes");
+#endif
+    return mz800RomStatus;
+}
+
 void applyActiveRoms() {
+#if !PICO_RP2040
+    if (machine800Selected) {
+        machine = &machine800;
+        cpu = &cpu800;
+        machine800.setRoms(mz800RomLoaded ? mz800Rom : nullptr, nullptr);
+        machine800.powerOn();
+        cpu800.reset();
+        running = mz800RomLoaded;
+        romReady = mz800RomLoaded;
+        machine800.releaseKeys();
+        machine800.invalidateVideo();
+        return;
+    }
+#endif
+    machine = &machine700;
+    cpu = &cpu700;
     const uint8_t* ip = iplFromSd ? ipl : mz700::embedded_ipl;
     const uint8_t* cg = cgromFromSd ? cgrom : mz700::embedded_cgrom;
-    machine.setRoms(ip, cg);
-    machine.powerOn();
-    cpu.reset();
+    machine700.setRoms(ip, cg);
+    machine700.powerOn();
+    cpu700.reset();
     running = true;
     romReady = true;
-    machine.releaseKeys();
-    machine.invalidateVideo();
+    machine700.releaseKeys();
+    machine700.invalidateVideo();
 }
 
 void saveRomConfig() {
@@ -281,14 +391,14 @@ const char* loadRomConfig() {
                 if (!std::strncmp(line, "ipl=", 4)) {
                     const char* v = line + 4;
                     if (*v && std::strcmp(v, "builtin")) {
-                        badIpl = !readRom(v, ipl);
+                        badIpl = !readRom(v, ipl, sizeof ipl);
                         iplFromSd = !badIpl;
                         if (iplFromSd) copyPath(iplSdPath, v);
                     }
                 } else if (!std::strncmp(line, "cgrom=", 6)) {
                     const char* v = line + 6;
                     if (*v && std::strcmp(v, "builtin")) {
-                        badCgrom = !readRom(v, cgrom);
+                        badCgrom = !readRom(v, cgrom, sizeof cgrom);
                         cgromFromSd = !badCgrom;
                         if (cgromFromSd) copyPath(cgromSdPath, v);
                     }
@@ -299,11 +409,11 @@ const char* loadRomConfig() {
     }
     if (!hadConfig) {
         // Backward-compatible drop-in override files in /mz700.
-        if (readRom("0:/mz700/ipl.rom", ipl, &missing)) {
+        if (readRom("0:/mz700/ipl.rom", ipl, sizeof ipl, &missing)) {
             iplFromSd = true;
             copyPath(iplSdPath, "0:/mz700/ipl.rom");
         } else badIpl = !missing;
-        if (readRom("0:/mz700/cgrom.rom", cgrom, &missing)) {
+        if (readRom("0:/mz700/cgrom.rom", cgrom, sizeof cgrom, &missing)) {
             cgromFromSd = true;
             copyPath(cgromSdPath, "0:/mz700/cgrom.rom");
         } else badCgrom = !missing;
@@ -319,7 +429,8 @@ void drawBrowser(uint8_t slot) {
     browserText(slot, 16, 6, "Tape: ", mountedTape[0] ? mountedTape + 3 : "(empty)");
     char page[79];
     unsigned p = 0;
-    const char* title = "MZ-700 MEDIA  Page ";
+    const char* title = machine800Selected ? "MZ-800 MEDIA  Page "
+                                           : "MZ-700 MEDIA  Page ";
     while (*title) page[p++] = *title++;
     page[p++] = char('1' + browser.first / mz700::TapeBrowser::Rows);
     if (browser.more) page[p++] = '+';
@@ -335,8 +446,51 @@ void drawBrowser(uint8_t slot) {
     }
     if (!browser.count) messageText(slot, 32, 7, "(no MZT/MZF files)");
     browserText(slot, 168, 6, "", browserStatus);
-    messageText(slot, 184, 7, "Up/Dn PgUp/PgDn Enter: run");
-    messageText(slot, 192, 7, "BkSp parent Esc/F10 F9: ROMs");
+    messageText(slot, 184, 7, machine800Selected ? "Up/Dn PgUp/PgDn Enter: mount tape"
+                                                 : "Up/Dn PgUp/PgDn Enter: run");
+    messageText(slot, 192, 7, machine800Selected ? "BkSp parent Esc/F10 F8: machine"
+                                                 : "BkSp parent Esc/F10 F9: ROMs");
+}
+
+void drawMachineMenu(uint8_t slot) {
+    std::memset(frames[slot], 0, sizeof frames[slot]);
+    messageText(slot, 8, 7, "SELECT MACHINE");
+    browserText(slot, 24, 7, "Current: ", machine800Selected ? "MZ-800" : "MZ-700");
+    static const char* const items[2] = {
+        "MZ-700",
+        "MZ-800 (MZ-800/811/821/831)",
+    };
+    if (Mz800Supported) {
+        for (unsigned i = 0; i < 2; ++i) {
+            const bool sel = i == machineMenuSel;
+            char line[79];
+            unsigned n = 0;
+            line[n++] = sel ? '>' : ' ';
+            line[n++] = ' ';
+            for (const char* p = items[i]; *p && n < sizeof line - 1; ++p) line[n++] = *p;
+            line[n] = '\0';
+            messageText(slot, 48 + i * 8, sel ? 6 : 7, line);
+        }
+    } else {
+        messageText(slot, 48, 6, "> MZ-700");
+        messageText(slot, 64, 7, "MZ-800 requires an RP2350 board");
+    }
+    messageText(slot, 80, 7, "MZ-700: embedded IPL/CGROM, F9 ROMs");
+    if (Mz800Supported) {
+        browserText(slot, 96, 7, "MZ-800 ROM: ",
+                    mz800RomLoaded ? "/mz800/mz800.rom" : "not found");
+        if (!mz800RomLoaded) {
+            messageText(slot, 112, 6, "Put 16 KB mz800.rom into /mz800");
+            messageText(slot, 120, 6, "mz800emu/monitor 9Z-504M + CGROM dump");
+        }
+        if (mz800RomStatus[0]) messageText(slot, 136, 6, mz800RomStatus);
+    } else if (mz800RomStatus[0]) {
+        messageText(slot, 96, 6, mz800RomStatus);
+    }
+    browserText(slot, 152, 6, "", machineStatus);
+    messageText(slot, 176, 7, "MZ-800 also runs MZ-700 compat mode");
+    messageText(slot, 184, 7, "Up/Down select Enter: apply+reboot");
+    messageText(slot, 192, 7, "Esc/F8: back");
 }
 
 void drawRomMenu(uint8_t slot) {
@@ -389,7 +543,9 @@ void drawRomPicker(uint8_t slot) {
     messageText(slot, 192, 7, "BkSp parent Esc/F9: back");
 }
 
-bool uiOpen() { return browserOpen || romMenuOpen || romPickOpen; }
+bool uiOpen() {
+    return browserOpen || romMenuOpen || romPickOpen || machineMenuOpen;
+}
 
 void render() {
 #if PICO_RP2040
@@ -398,16 +554,18 @@ void render() {
     uint8_t slot;
     if (!queue_try_remove(&freeFrames, &slot)) return;
 #endif
-    if (romPickOpen) {
+    if (machineMenuOpen) {
+        drawMachineMenu(slot);
+    } else if (romPickOpen) {
         drawRomPicker(slot);
     } else if (romMenuOpen) {
         drawRomMenu(slot);
     } else if (browserOpen) {
         drawBrowser(slot);
     } else {
-        for (unsigned y = 0; y < Machine::Height; ++y) {
-            if (machine.takeVideoDirty(y, slot))
-                machine.renderPackedLine(y, frames[slot][y]);
+        for (unsigned y = 0; y < mz::VideoHeight; ++y) {
+            if (machine->takeVideoDirty(y, slot))
+                machine->renderPackedLine(y, frames[slot][y]);
         }
     }
 #if !PICO_RP2040
@@ -422,7 +580,7 @@ bool tapeReadAt(void* context, uint32_t offset, uint8_t* dst, unsigned size) {
 }
 
 void ejectTape() {
-    machine.tape().eject();
+    machine->tape().eject();
     if (tapeFileOpen) {
         f_close(&tapeFile);
         tapeFileOpen = false;
@@ -433,6 +591,7 @@ void ejectTape() {
 enum class TapeResult { Ok, Missing, Invalid, IoError, NotExecutable };
 
 TapeResult mountTape(const char* path, bool& direct, uint16_t& entry, uint16_t& stack) {
+    if (machine800Selected && !mz800RomLoaded) return TapeResult::Invalid;
     ejectTape();
     const FRESULT r = f_open(&tapeFile, path, FA_READ);
     if (r == FR_NO_FILE || r == FR_NO_PATH) return TapeResult::Missing;
@@ -442,7 +601,7 @@ TapeResult mountTape(const char* path, bool& direct, uint16_t& entry, uint16_t& 
         f_close(&tapeFile);
         return TapeResult::Invalid;
     }
-    const auto mounted = machine.tape().insertFile(&tapeFile, tapeReadAt, uint32_t(size));
+    const auto mounted = machine->tape().insertFile(&tapeFile, tapeReadAt, uint32_t(size));
     if (mounted != mz700::Tape::Mount::Ok) {
         f_close(&tapeFile);
         return mounted == mz700::Tape::Mount::Invalid ? TapeResult::Invalid
@@ -451,19 +610,26 @@ TapeResult mountTape(const char* path, bool& direct, uint16_t& entry, uint16_t& 
     tapeFileOpen = true;
     std::strcpy(mountedTape, path);
     mz700::Tape::Program program{};
-    direct = mz700::Tape::directProgram(machine.tape().firstHeader(), program);
+    direct = mz700::Tape::directProgram(machine->tape().firstHeader(), program);
     if (direct) {
-        if (!machine.bootTape(entry, stack)) {
+        if (!machine->bootTape(entry, stack)) {
             direct = false;
-            ejectTape();
-            return TapeResult::NotExecutable;
+            if (!machine800Selected) {
+                ejectTape();
+                return TapeResult::NotExecutable;
+            }
+            // MZ-800: direct launch is not implemented yet; keep the tape
+            // mounted and boot the monitor so it can be loaded with "L".
         }
-        cpu.start(entry, stack);
+    }
+    if (direct) {
+        cpu->start(entry, stack);
         running = true;
     } else {
-        machine.powerOn(); // keep tape mounted; start at monitor IPL
-        cpu.reset();
+        machine->powerOn(); // keep tape mounted; start at monitor IPL
+        cpu->reset();
         running = true;
+        romReady = true;
     }
     return TapeResult::Ok;
 }
@@ -471,7 +637,7 @@ TapeResult mountTape(const char* path, bool& direct, uint16_t& entry, uint16_t& 
 void openBrowser(const char* status) {
     if (!sdReady) mountSd();
     browserOpen = true;
-    machine.releaseKeys();
+    machine->releaseKeys();
     browserStatus = readBrowserPage(browser) ? status : "Cannot read directory; Backspace/F10";
     renderPending = true;
 }
@@ -479,26 +645,82 @@ void openBrowser(const char* status) {
 void closeBrowser() {
     browserOpen = false;
     suppressGuest = true;
-    machine.releaseKeys();
-    machine.invalidateVideo();
+    machine->releaseKeys();
+    machine->invalidateVideo();
     renderPending = true;
 }
 
 void resetGuest() {
-    machine.powerOn();
-    cpu.reset();
-    running = true;
+    machine->powerOn();
+    cpu->reset();
+    running = machine800Selected ? mz800RomLoaded : true;
+    romReady = running;
     browserOpen = false;
-    romMenuOpen = romPickOpen = false;
+    romMenuOpen = romPickOpen = machineMenuOpen = false;
     suppressGuest = true;
-    machine.releaseKeys();
-    machine.invalidateVideo();
+    machine->releaseKeys();
+    machine->invalidateVideo();
     renderPending = true;
 }
 
 constexpr uint32_t UI_UP = 1u << 0, UI_DOWN = 1u << 1, UI_PGUP = 1u << 2,
     UI_PGDN = 1u << 3, UI_ENTER = 1u << 4, UI_ESC = 1u << 5,
-    UI_BS = 1u << 6, UI_F10 = 1u << 7, UI_F12 = 1u << 8, UI_F9 = 1u << 9;
+    UI_BS = 1u << 6, UI_F10 = 1u << 7, UI_F12 = 1u << 8, UI_F9 = 1u << 9,
+    UI_F8 = 1u << 10;
+
+void openMachineMenu(const char* status) {
+    machineMenuOpen = true;
+    machineMenuSel = machine800Selected ? 1u : 0u;
+    machineStatus[0] = '\0';
+    if (status) {
+        std::strncpy(machineStatus, status, sizeof machineStatus - 1);
+        machineStatus[sizeof machineStatus - 1] = '\0';
+    }
+    machine->releaseKeys();
+    renderPending = true;
+}
+
+void closeMachineMenu() {
+    machineMenuOpen = false;
+    machineStatus[0] = '\0';
+    suppressGuest = true;
+    machine->releaseKeys();
+    machine->invalidateVideo();
+    renderPending = true;
+}
+
+void applyMachineSelection() {
+    const bool want800 = machineMenuSel == 1;
+    if (want800 && !Mz800Supported) {
+        closeMachineMenu();
+        return;
+    }
+    if (want800 == machine800Selected) {
+        closeMachineMenu();
+        return;
+    }
+    machine800Selected = want800;
+    saveMachineConfig();
+    machine->releaseKeys();
+    // Reboot so core 1 initialises the video drivers for the palette of the
+    // selected machine (8 legacy BRG colours vs 16 IGRB colours).
+    watchdog_reboot(0, 0, 0);
+    while (true) tight_loop_contents();
+}
+
+void handleMachineMenu(uint32_t edges) {
+    if (edges & UI_UP) {
+        if (machineMenuSel) --machineMenuSel;
+    }
+    if (edges & UI_DOWN) {
+        if (Mz800Supported && machineMenuSel < 1) ++machineMenuSel;
+    }
+    if (edges & UI_ENTER) {
+        applyMachineSelection();
+        return;
+    }
+    if (edges) renderPending = true;
+}
 
 uint32_t uiKeys() {
     uint32_t k = 0;
@@ -509,6 +731,7 @@ uint32_t uiKeys() {
     if (held(0x28)) k |= UI_ENTER;
     if (held(0x29)) k |= UI_ESC;
     if (held(0x2a)) k |= UI_BS;
+    if (held(0x41)) k |= UI_F8;
     if (held(0x42)) k |= UI_F9;
     if (held(0x43)) k |= UI_F10;
     if (held(0x45)) k |= UI_F12;
@@ -516,6 +739,11 @@ uint32_t uiKeys() {
 }
 
 void activateSelected() {
+    if (machine800Selected && !mz800RomLoaded) {
+        browserStatus = "MZ-800 ROM missing: /mz800/mz800.rom";
+        renderPending = true;
+        return;
+    }
     if (browser.selected >= browser.count) return;
     const auto& e = browser.entries[browser.selected];
     if (e.directory) {
@@ -539,8 +767,8 @@ void activateSelected() {
     }
     browserOpen = false;
     suppressGuest = true;
-    machine.releaseKeys();
-    machine.invalidateVideo();
+    machine->releaseKeys();
+    machine->invalidateVideo();
     renderPending = true;
 }
 
@@ -583,12 +811,12 @@ void finishRomMenu(bool apply) {
         saveRomConfig();
         browserOpen = false;
         suppressGuest = true;
-        machine.releaseKeys();
+        machine->releaseKeys();
         applyActiveRoms();
     } else if (!browserOpen) {
         suppressGuest = true;
-        machine.releaseKeys();
-        machine.invalidateVideo();
+        machine->releaseKeys();
+        machine->invalidateVideo();
     }
     renderPending = true;
 }
@@ -618,7 +846,7 @@ void activateRomSelected() {
     char path[mz700::TapeBrowser::PathCapacity];
     if (!romBrowser.selectedFilePath(path)) return;
     uint8_t* dst = romPickIpl ? ipl : cgrom;
-    if (!readRom(path, dst)) {
+    if (!readRom(path, dst, sizeof ipl)) {
         std::strcpy(romStatus, "ROM file must be exactly 4096 bytes");
         return;
     }
@@ -714,13 +942,14 @@ void inputTick() {
     const bool ctrl = held(0xe0) || held(0xe4);
     const bool alt = held(0xe2) || held(0xe6);
     if (ctrl && alt && held(0x4c)) {
-        machine.releaseKeys();
+        machine->releaseKeys();
         watchdog_reboot(0, 0, 0);
         while (true) tight_loop_contents();
     }
     const uint32_t keys = uiKeys();
     const uint32_t edges = keys & ~oldUiKeys;
     oldUiKeys = keys;
+    const bool f8 = (edges & UI_F8) != 0;
     const bool f9 = (edges & UI_F9) != 0;
     const bool f10 = (edges & UI_F10) != 0;
     const bool f12 = (edges & UI_F12) != 0;
@@ -730,7 +959,22 @@ void inputTick() {
         if (romReady) resetGuest();
         return;
     }
+    if (f8) {
+        if (machineMenuOpen) {
+            closeMachineMenu();
+        } else {
+            browserOpen = romMenuOpen = romPickOpen = false;
+            openMachineMenu("");
+        }
+        return;
+    }
+    if (machineMenuOpen) {
+        if (esc) closeMachineMenu();
+        else handleMachineMenu(edges);
+        return;
+    }
     if (f9) {
+        if (machine800Selected) return; // MZ-800 ROM is fixed: /mz800/mz800.rom
         if (romPickOpen) {
             romPickOpen = false;
             renderPending = true;
@@ -741,7 +985,7 @@ void inputTick() {
             romMenuSel = 0;
             romDirty = false;
             romStatus[0] = '\0';
-            machine.releaseKeys();
+            machine->releaseKeys();
             renderPending = true;
         }
         return;
@@ -772,11 +1016,11 @@ void inputTick() {
         return;
     }
     if (suppressGuest) {
-        machine.releaseKeys();
+        machine->releaseKeys();
         if (!anyGuestHeld()) suppressGuest = false;
         return;
     }
-    if (running) mz700::applyInput(machine, ps2Report, usbReport);
+    if (running) mz::applyInput(*machine, ps2Report, usbReport, machine800Selected);
 }
 
 // ---------------------------------------------------------------------------
@@ -1091,6 +1335,25 @@ int main() {
 #endif
     ps2.init_gpio();
     tuh_init(BOARD_TUH_RHPORT);
+    romBrowser.romMode = true;
+
+    // Mount SD and read the machine selection before core 1 starts: the
+    // video driver builds its colour lookup table during graphics_init()
+    // and must know whether frames carry 8 legacy MZ-700 colours or 16
+    // MZ-800 IGRB palette indices.
+    const char* romProblem = nullptr;
+    const char* romProblem800 = nullptr;
+    if (mountSd()) {
+        loadMachineConfig();
+        romProblem = loadRomConfig();
+        romProblem800 = loadMz800Rom();
+    } else {
+        iplFromSd = cgromFromSd = false;
+        mz800RomLoaded = false;
+        std::strcpy(mz800RomStatus, "SD card not mounted");
+    }
+    mz_video_palette16 = machine800Selected;
+
 #if !PICO_RP2040
     queue_init(&freeFrames, sizeof(uint8_t), 1);
     queue_init(&readyFrames, sizeof(uint8_t), 1);
@@ -1101,18 +1364,26 @@ int main() {
     multicore_fifo_pop_blocking();
 
     startAudio();
-    machine.setAudioSink(audioSinkSample);
+    machine700.setAudioSink(audioSinkSample);
+#if !PICO_RP2040
+    machine800.setAudioSink(audioSinkSample);
+#endif
 
-    // Built-in ROMs are always present; SD overrides (saved in rom.cfg or
-    // dropped in as /mz700/ipl.rom + cgrom.rom) are applied when available.
-    romBrowser.romMode = true;
-    const char* romProblem = nullptr;
-    if (mountSd()) romProblem = loadRomConfig();
-    else iplFromSd = cgromFromSd = false;
+    // Built-in MZ-700 ROMs are always present; SD overrides (saved in
+    // rom.cfg or dropped in as /mz700/ipl.rom + cgrom.rom) are applied when
+    // available.  The MZ-800 monitor/CGROM dump is always loaded from SD.
     applyActiveRoms();
-    if (sdReady) openBrowser(romProblem ? romProblem
-        : "Enter: run, Esc: monitor, F9: ROMs");
-    else {
+    if (machine800Selected) {
+        if (!mz800RomLoaded) {
+            openMachineMenu("");
+            (void)romProblem800;
+        } else {
+            openBrowser("");
+        }
+    } else if (sdReady) {
+        openBrowser(romProblem ? romProblem
+            : "Enter: run, Esc: monitor, F9: ROMs");
+    } else {
         browserOpen = false;
         suppressGuest = true;
     }
@@ -1127,14 +1398,14 @@ int main() {
         if (running && !uiOpen() && romReady) {
             // CpuHz is not a multiple of 1000: carry the remainder, otherwise
             // the guest falls behind and the 48 kHz sound loses samples.
-            tickRemainder += Machine::CpuHz % 1000u;
-            uint32_t budget = Machine::CpuHz / 1000u + tickRemainder / 1000u;
+            tickRemainder += mz::CpuHz % 1000u;
+            uint32_t budget = mz::CpuHz / 1000u + tickRemainder / 1000u;
             tickRemainder %= 1000u;
             while (budget) {
-                const unsigned slice = budget > Machine::LineTicks ? Machine::LineTicks : budget;
-                cpu.run(slice);
+                const unsigned slice = budget > mz::LineTicks ? mz::LineTicks : budget;
+                cpu->run(slice);
                 budget -= slice;
-                if (machine.takeFrame()) {
+                if (machine->takeFrame()) {
                     render();
                     lastRender = time_us_64();
                     renderPending = false;

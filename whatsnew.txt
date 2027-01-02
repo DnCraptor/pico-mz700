@@ -1,4 +1,30 @@
-﻿v0.2.7
+﻿v0.3.0
+- Sharp MZ-800 (MZ-800/811/821/831) support in RP2350 builds: shared
+  mz::Machine CPU adapter, 64 KB RAM, four 8 KB VRAM planes, WF/RF controllers,
+  hardware scroll, GDG display modes 0-15 (320x200 4/16 colours, 640x200
+  2/4 colours, MZ-700 text), IGRB palette (PLT0-3, PALGRP), 8255 PPI, 8253 CTC,
+  Z80 PIO (mode 3, IM2 vector), SN76489 PSG and CTC0 sound, MZT/MZF tapes
+  loaded through the monitor "L" command.
+- MZ-700 compatibility mode on MZ-800 (DMD bit 3): MZ-700 memory map,
+  CG-RAM/text/attributes at C000h/D000h, PPI/CTC at E000h-E008h.
+- Video drivers (HDMI-DVI, HDMI-HSTX, VGA, TV-SOFT) support the 16-colour
+  MZ-800 palette and keep the legacy 8-colour MZ-700 path. Default HDMI-DVI
+  extends the legacy pair table to 16 colours, so 320x200 modes and text are
+  exact there while 640x200 modes use half horizontal resolution; HDMI-HSTX,
+  VGA, composite and MZ_HDMI_AUDIO output full 640x200.
+- F8 machine menu (MZ-700 <-> MZ-800), selection saved in /mz700/machine.cfg;
+  switching reboots the firmware so the video drivers build their palette
+  tables for the selected machine.
+- MZ-800 ROM is not embedded: put the 16 KB 9Z-504M + CGROM dump at
+  /mz800/mz800.rom. Without it the machine menu shows an instruction.
+- RP2040 builds remain MZ-700 only (both cores do not fit into 264 KB SRAM).
+- Added tests/mz800 host tests (banking, DMD, VRAM/WF/RF/scroll, video modes,
+  PPI/CTC/PIO/PSG, PIO IM2 vector with a real Z80 program).
+- MZ-800 limitations: no Quick Disk/drives, no direct MZF attribute-01 launch
+  (use the monitor "L" command), no printer/plotter on PIO, no mid-line raster
+  effects.
+
+v0.2.7
 - VGA 640x480@60 for Murmulator 1.x and 2.0, RP2040 and RP2350: -DVGA_DRV=ON.
 - Software composite PAL/NTSC for m1p2 and m2p2: -DSOFTTV=ON, -DTV_NTSC=ON.
   Both drivers are the same as in pico-mz.

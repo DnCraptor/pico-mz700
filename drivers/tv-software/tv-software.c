@@ -1056,9 +1056,16 @@ static void __time_critical_func(tv_render_next_line)(void) {
                 }
 
                 // Четыре отсчёта на период поднесущей для каждого из 8 цветов.
-                uint32_t samples[8];
-                for (unsigned i = 0; i < 8; ++i)
-                    samples[i] = conv_color[li][TV_PAL_BASE + mz_brg_rgb222[i]];
+                // MZ-700: 8 legacy colours; MZ-800: 16 IGRB palette entries.
+                uint32_t samples[16];
+                if (mz_video_palette16) {
+                    for (unsigned i = 0; i < 16; ++i)
+                        samples[i] = conv_color[li][TV_PAL_BASE + (mz_igrb_rgb222[i] & 63u)];
+                } else {
+                    for (unsigned i = 0; i < 8; ++i)
+                        samples[i] = conv_color[li][TV_PAL_BASE + mz_brg_rgb222[i]];
+                }
+                const unsigned pixelMask = mz_video_palette16 ? 15u : 7u;
 
                 const unsigned output_width =
                     (unsigned)(video_mode.img_W - d_end);
@@ -1068,7 +1075,7 @@ static void __time_critical_func(tv_render_next_line)(void) {
                 for (unsigned i = 0; i < output_width; ++i, pos += step) {
                     const unsigned x = pos >> 16;
                     const unsigned pixel =
-                        (input_buffer[x >> 1] >> ((x & 1u) * 4u)) & 7u;
+                        (input_buffer[x >> 1] >> ((x & 1u) * 4u)) & pixelMask;
                     *output_buffer8++ =
                         (uint8_t)(samples[pixel] >> ((i & 3u) * 8u));
                 }

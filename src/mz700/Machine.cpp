@@ -72,7 +72,7 @@ bool Machine::bootTape(uint16_t& entry, uint16_t& stack) {
     return true;
 }
 
-Machine::MemoryPage MZ_HOT(memory_page) Machine::memoryPage(unsigned page) {
+mz::MemoryPage MZ_HOT(memory_page) Machine::memoryPage(unsigned page) {
     if (page >= 32) return {nullptr, nullptr};
     const unsigned base = page << 11;
     if (base < 0x1000) {

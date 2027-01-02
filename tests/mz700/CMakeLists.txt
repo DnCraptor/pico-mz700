@@ -26,6 +26,7 @@ add_executable(mz700_tests
 )
 target_include_directories(mz700_tests PRIVATE
     ${MZ700_SRC}
+    ${MZ700_SRC}/..
     ${mz_jls_SOURCE_DIR}/include
 )
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")

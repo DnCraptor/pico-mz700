@@ -442,9 +442,18 @@ void graphics_init(void) {
     for (unsigned i = 0; i < 256; ++i) {
         uint32_t word = 0;
         for (unsigned p = 0; p < 2; ++p) {
-            const unsigned c = i >> (4u * p);
-            const uint32_t pixel = (c & 1u ? 0x7c00u : 0) | (c & 2u ? 0x001fu : 0) |
-                                   (c & 4u ? 0x03e0u : 0);
+            const unsigned c = (i >> (4u * p)) & 15u;
+            uint32_t pixel;
+            if (mz_video_palette16) {
+                const uint32_t rgb = mz_igrb_rgb888[c];
+                const uint32_t r5 = ((rgb >> 16) & 0xffu) >> 3;
+                const uint32_t g5 = ((rgb >> 8) & 0xffu) >> 3;
+                const uint32_t b5 = (rgb & 0xffu) >> 3;
+                pixel = (b5 << 10) | (g5 << 5) | r5;
+            } else {
+                pixel = (c & 1u ? 0x7c00u : 0) | (c & 2u ? 0x001fu : 0) |
+                        (c & 4u ? 0x03e0u : 0);
+            }
             word |= pixel << (16u * p);
         }
         pair_lut[i] = word;
