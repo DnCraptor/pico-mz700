@@ -11,8 +11,8 @@ MZ-700 написано с нуля для этого репозитория.
 - 8255 PPI: клавиатурная матрица 10×8, порт C (лента, мотор, INTMASK, VBLANK);
 - 8253 PIT: три канала, канал 0 — звук, канал 1 — строчная частота,
   OUT1 → CLK2, OUT2 + PC2 → прерывание Z80;
-- видео 320×200, 40×25, 8 цветов, атрибуты, PCG-700; вывод на HDMI/DVI
-  640×480 (кадр 640×200 с удвоением по горизонтали);
+- видео 320×200, 40×25, 8 цветов, атрибуты, PCG-700; вывод на HDMI/DVI и VGA
+  640×480 (кадр 640×200 с удвоением по горизонтали) или на композит PAL/NTSC;
 - звук: канал 0 PIT → beeper 48 кГц; вывод через PWM (RC-фильтр) или
   I2S-ЦАП (PCM5100A/TDA1387). На платах со съёмным звуковым модулем тип
   выхода определяется прозвонкой выводов при старте; Pico-PC — только PWM,
@@ -56,7 +56,7 @@ pico-mz. Картинка на USB-захвате стабильна, звук �
 номером версии, но на дешёвом USB-захвате картинка может пропадать. В релиз
 сборки с `MZ_HDMI_AUDIO=ON` не входят.
 
-Платформа: HDMI-DVI или HDMI-HSTX + USB/PS2 keyboard. По умолчанию `PICO_PLATFORM=rp2350`,
+Платформа: HDMI-DVI, HDMI-HSTX, VGA или композит + USB/PS2 keyboard. По умолчанию `PICO_PLATFORM=rp2350`,
 `PICO_BOARD=murmulator`, 252 МГц.
 
 ## Сборка
@@ -88,34 +88,57 @@ cmake --build build-m2p1
 История изменений: [CHANGELOG.md](CHANGELOG.md).
 
 Имя файла: `<префикс>-mz700-252-HDMI-DVI[-PWM|-I2S][-HDMI-AUDIO]-<версия>.uf2`
-или `<префикс>-mz700-252-HDMI-HSTX[-PWM]-<версия>.uf2`.
+`<префикс>-mz700-252-HDMI-HSTX[-PWM]-<версия>.uf2`,
+`<префикс>-mz700-252-VGA-<версия>.uf2` или
+`<префикс>-mz700-<324|315>-TV-SOFT-<PAL|NTSC>-<версия>.uf2`.
 `-PWM` и `-I2S` есть только у плат с принудительным звуком; на `m1`, `m2` и
 `z0` прошивка сама выбирает PWM или I2S при старте. `-HDMI-AUDIO` бывает
 только у отдельных сборок с `-DMZ_HDMI_AUDIO=ON` (в релиз не входят).
 
 | Префикс | Плата | Чип | Видео | Звук |
 |---|---|---|---|---|
-| `m1p1`, `m1p2` | Murmulator 1.x | RP2040, RP2350 | HDMI-DVI | PWM/I2S, автоопределение |
-| `m2p1`, `m2p2` | Murmulator 2.0 | RP2040, RP2350 | HDMI-DVI; `m2p2` ещё и HDMI-HSTX | PWM/I2S, автоопределение |
+| `m1p1`, `m1p2` | Murmulator 1.x | RP2040, RP2350 | HDMI-DVI, VGA; `m1p2` ещё и композит | PWM/I2S, автоопределение |
+| `m2p1`, `m2p2` | Murmulator 2.0 | RP2040, RP2350 | HDMI-DVI, VGA; `m2p2` ещё и HDMI-HSTX и композит | PWM/I2S, автоопределение |
 | `PCp1`, `PCp2` | Olimex RP2040-PICO-PC | RP2040, RP2350 | HDMI-DVI; `PCp2` ещё и HDMI-HSTX | PWM |
 | `DVp1`, `DVp2` | Pimoroni Pico DV Demo Base | RP2040, RP2350 | HDMI-DVI | I2S |
 | `z0p1` | Waveshare RP2040-PiZero | RP2040 | HDMI-DVI | PWM/I2S, автоопределение |
 | `z0p2` | Waveshare RP2350-PiZero | RP2350B | HDMI-DVI | PWM/I2S, автоопределение |
 
-Файлы версии 0.2.6 (`bin/Release/`):
+Файлы версии 0.2.7 (`bin/Release/`):
 
-- `m1p1-mz700-252-HDMI-DVI-0.2.6.uf2` — RP2040 / Murmulator 1.x;
-- `m1p2-mz700-252-HDMI-DVI-0.2.6.uf2` — RP2350 / Murmulator 1.x;
-- `m2p1-mz700-252-HDMI-DVI-0.2.6.uf2` — RP2040 / Murmulator 2.0;
-- `m2p2-mz700-252-HDMI-DVI-0.2.6.uf2` — RP2350 / Murmulator 2.0;
-- `m2p2-mz700-252-HDMI-HSTX-0.2.6.uf2` — то же, HDMI со звуком;
-- `PCp1-mz700-252-HDMI-DVI-PWM-0.2.6.uf2` — RP2040 / Olimex PICO-PC;
-- `PCp2-mz700-252-HDMI-DVI-PWM-0.2.6.uf2` — RP2350 / Olimex PICO-PC;
-- `PCp2-mz700-252-HDMI-HSTX-PWM-0.2.6.uf2` — то же, HDMI со звуком;
-- `DVp1-mz700-252-HDMI-DVI-I2S-0.2.6.uf2` — RP2040 / Pimoroni Pico DV;
-- `DVp2-mz700-252-HDMI-DVI-I2S-0.2.6.uf2` — RP2350 / Pimoroni Pico DV;
-- `z0p1-mz700-252-HDMI-DVI-0.2.6.uf2` — RP2040 / Waveshare RP2040-PiZero;
-- `z0p2-mz700-252-HDMI-DVI-0.2.6.uf2` — RP2350B / Waveshare RP2350-PiZero.
+- `m1p1-mz700-252-HDMI-DVI-0.2.7.uf2` — RP2040 / Murmulator 1.x;
+- `m1p1-mz700-252-VGA-0.2.7.uf2` — то же, VGA;
+- `m1p2-mz700-252-HDMI-DVI-0.2.7.uf2` — RP2350 / Murmulator 1.x;
+- `m1p2-mz700-252-VGA-0.2.7.uf2` — то же, VGA;
+- `m1p2-mz700-324-TV-SOFT-PAL-0.2.7.uf2` — то же, композит PAL;
+- `m1p2-mz700-315-TV-SOFT-NTSC-0.2.7.uf2` — то же, композит NTSC;
+- `m2p1-mz700-252-HDMI-DVI-0.2.7.uf2` — RP2040 / Murmulator 2.0;
+- `m2p1-mz700-252-VGA-0.2.7.uf2` — то же, VGA;
+- `m2p2-mz700-252-HDMI-DVI-0.2.7.uf2` — RP2350 / Murmulator 2.0;
+- `m2p2-mz700-252-HDMI-HSTX-0.2.7.uf2` — то же, HDMI со звуком;
+- `m2p2-mz700-252-VGA-0.2.7.uf2` — RP2350 / Murmulator 2.0, VGA;
+- `m2p2-mz700-324-TV-SOFT-PAL-0.2.7.uf2` — RP2350 / Murmulator 2.0, композит PAL;
+- `m2p2-mz700-315-TV-SOFT-NTSC-0.2.7.uf2` — RP2350 / Murmulator 2.0, композит NTSC;
+- `PCp1-mz700-252-HDMI-DVI-PWM-0.2.7.uf2` — RP2040 / Olimex PICO-PC;
+- `PCp2-mz700-252-HDMI-DVI-PWM-0.2.7.uf2` — RP2350 / Olimex PICO-PC;
+- `PCp2-mz700-252-HDMI-HSTX-PWM-0.2.7.uf2` — то же, HDMI со звуком;
+- `DVp1-mz700-252-HDMI-DVI-I2S-0.2.7.uf2` — RP2040 / Pimoroni Pico DV;
+- `DVp2-mz700-252-HDMI-DVI-I2S-0.2.7.uf2` — RP2350 / Pimoroni Pico DV;
+- `z0p1-mz700-252-HDMI-DVI-0.2.7.uf2` — RP2040 / Waveshare RP2040-PiZero;
+- `z0p2-mz700-252-HDMI-DVI-0.2.7.uf2` — RP2350B / Waveshare RP2350-PiZero.
+
+### VGA и композит
+
+Оба сигнала формирует резисторный ЦАП Murmulator: GP6–GP13 на Murmulator 1.x,
+GP12–GP19 на Murmulator 2.0. Композит рассчитан на разъём RCA платы.
+
+- VGA (`-DVGA_DRV=ON`): 640×480@60, 640×400 полезных пикселей, по 40 строк
+  сверху и снизу.
+- Композит (`-DSOFTTV=ON`, NTSC — ещё и `-DTV_NTSC=ON`): PAL 312 строк, около
+  50 кадров/с; NTSC 262 строки, около 60 кадров/с. Развёртка прогрессивная,
+  200 строк кадра стоят по центру. Только RP2350.
+- На границах цветов и у тонких линий на композите возможна цветная кайма.
+- Звук в этих сборках только аналоговый.
 
 > RP2040: в 264 КБ SRAM не помещаются два 64-КБ кадра, поэтому используется
 > один буфер кадра; возможны разрывы при обновлении экрана. RP2350 использует
@@ -196,7 +219,8 @@ Z80. Дополнительно в хост-тестах реальные ROM `1
 
 На железе (Murmulator 2.0, RP2350) работала сборка 0.2.3: стабильная картинка
 на USB-захвате с legacy DVI-парами. В сборке 0.2.6 проверена
-`m2p2` `HDMI-HSTX`: картинка на захвате стабильна, звук по HDMI есть. Остальные
+`m2p2` `HDMI-HSTX`: картинка на захвате стабильна, звук по HDMI есть. VGA и композит
+(с 0.2.7) проверены только в эмуляторе на `m2p2`. Остальные
 платы и чипы, звук PWM/I2S и Ctrl+Alt+Del не проверялись.
 
 ## Ограничения
@@ -212,12 +236,13 @@ Z80. Дополнительно в хост-тестах реальные ROM `1
 
 | Что | Почему | Где |
 |---|---|---|
-| VGA, TV, TV-SOFT, TFT-ST7789, TFT-ILI9341 | не поддерживаются: CMake намеренно принимает только HDMI_DVI или HDMI_HSTX и KBDUSB, остальные драйверы не подключены | `CMakeLists.txt` |
+| VGA и композит PAL/NTSC | проверить на железе: `m1p1`, `m1p2`, `m2p1`, `m2p2` | `drivers/vga-nextgen`, `drivers/tv-software` |
+| Композит на RP2040 | не включён: подготовка строки, по оценке, заняла бы почти всё её время | `CMakeLists.txt` |
+| TV (RGB), TFT-ST7789, TFT-ILI9341 | не поддерживаются: CMake их отклоняет, драйверы не подключены | `CMakeLists.txt` |
 | старый HDMI-драйвер (`HDMI`, не `HDMI_DVI`) | то же ограничение CMake; используются `drivers/hdmi-dvi` и `drivers/hdmi-hstx` | `CMakeLists.txt` |
 | `MZ_HDMI_640=OFF` (800×600@60, 400 МГц) | A/B-опция, в релиз не входит и на железе не проверялась | `CMakeLists.txt:58-65` |
 | `MZ_HDMI_AUDIO=ON` | легальные TMDS-пары сбрасываются дешёвым USB-захватом, звук по HDMI на железе не проверялся; сборка остаётся опциональной; на `m2p2` и `PCp2` её заменяет `HDMI-HSTX` | `drivers/hdmi-dvi/hdmi-dvi.c` |
 | `HDMI-HSTX` на `PCp2` | проверить на железе | `drivers/hdmi-hstx` |
-| Строка состояния браузера | подсказка `Enter: run MZT/MZF, Esc: monitor, F9: ROMs` длиннее 39 символов и обрезается посередине | `src/pico/MzBoot.cpp` |
 
 ## Лицензия и благодарности
 

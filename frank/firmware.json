@@ -62,6 +62,7 @@
     }
   ],
   "files": [
-    { "match": "*-HDMI-DVI-*", "video": "HDMI" }
+    { "match": "*-HDMI-DVI-*", "video": "HDMI" },
+    { "match": "*-TV-SOFT-NTSC-*", "variant": "NTSC" }
   ]
 }

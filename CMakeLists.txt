@@ -25,13 +25,28 @@ set(PICO_BOARD "murmulator" CACHE STRING "Board type")
 
 #set(m1p2-launcher ON)
 
-#set(RGB_TV OFF)
-#set(SOFTTV ON)
-#set(TV_NTSC ON)
-#set(VGA_DRV ON)
+# Видеовыход: HDMI по умолчанию, -DVGA_DRV=ON либо -DSOFTTV=ON (композит;
+# PAL, с -DTV_NTSC=ON — NTSC). VGA и композит выводит резисторный ЦАП, он есть
+# только на Murmulator 1 и 2. Композит включён только для RP2350: на RP2040
+# подготовка строки, по оценке, заняла бы почти всё её время.
+option(VGA_DRV "VGA 640x480@60 through the resistor DAC" OFF)
+option(SOFTTV "Software composite video through the VGA DAC" OFF)
+option(TV_NTSC "NTSC instead of PAL for SOFTTV" OFF)
 # HDMI со звуком на блоке HSTX. Он есть только в RP2350 и выведен на GP12-GP19,
 # где HDMI у Murmulator 2.0 и Olimex PICO-PC.
 option(HDMI_HSTX "HDMI with audio by the HSTX block of RP2350" OFF)
+IF((HDMI_HSTX AND (VGA_DRV OR SOFTTV)) OR (VGA_DRV AND SOFTTV))
+    message(FATAL_ERROR "HDMI_HSTX, VGA_DRV and SOFTTV are mutually exclusive")
+ENDIF()
+IF(TV_NTSC AND NOT SOFTTV)
+    message(FATAL_ERROR "TV_NTSC requires SOFTTV")
+ENDIF()
+IF((VGA_DRV OR SOFTTV) AND NOT PICO_BOARD MATCHES "^murmulator2?$")
+    message(FATAL_ERROR "${PICO_BOARD}: only HDMI output is available")
+ENDIF()
+IF(SOFTTV AND NOT PICO_PLATFORM MATCHES "^rp2350")
+    message(FATAL_ERROR "SOFTTV requires RP2350")
+ENDIF()
 IF(HDMI_HSTX)
     IF(NOT PICO_PLATFORM MATCHES "^rp2350")
         message(FATAL_ERROR "HDMI_HSTX requires RP2350")
@@ -40,11 +55,13 @@ IF(HDMI_HSTX)
         message(FATAL_ERROR "${PICO_BOARD}: HDMI is not on the HSTX pins GPIO12-19")
     ENDIF()
     set(HDMI_DVI OFF)
+ELSEIF(VGA_DRV OR SOFTTV)
+    set(HDMI_DVI OFF)
 ELSE()
     set(HDMI_DVI ON)
 ENDIF()
 
-#ignored for HDMI
+#задаётся видеовыходом, см. ниже
 #set(CPU_MHZ 366)
 #set(CPU_MHZ 372)
 #set(CPU_MHZ 378)
@@ -57,14 +74,7 @@ set(CPU_MHZ 400)
 #set(CPU_MHZ 500)
 #set(CPU_MHZ 520)
 
-set (PORT_VERSION "0.2.6")
-
-# Olimex RP2040-PICO-PC: единственный видеовыход — HDMI (libdvi).
-IF(${PICO_BOARD} MATCHES "olimex-pico-pc")
-    SET(RGB_TV OFF)
-    SET(SOFTTV OFF)
-    SET(VGA_DRV OFF)
-ENDIF()
+set (PORT_VERSION "0.2.7")
 
 # MZ-700: 640x480@60 is the default; 800x600 is retained for A/B tests.
 option(MZ_HDMI_640 "Use 640x480 HDMI instead of 800x600" ON)
@@ -77,8 +87,15 @@ IF(HDMI_DVI)
     ENDIF()
     message(STATUS ">>> HDMI_DVI: CPU_MHZ=${CPU_MHZ}")
 ENDIF()
-IF(HDMI_HSTX)
-    SET(CPU_MHZ 252) # 252 / 2 = 126 МГц для HSTX
+# VGA: делитель PIO ровно 10; HSTX: 252 / 2 = 126 МГц. Композит: частоты, при
+# которых делитель даёт четыре отсчёта на период поднесущей точнее 2 ppm
+# (NTSC — ровно 22).
+IF(VGA_DRV OR HDMI_HSTX)
+    SET(CPU_MHZ 252)
+ELSEIF(SOFTTV AND TV_NTSC)
+    SET(CPU_MHZ 315)
+ELSEIF(SOFTTV)
+    SET(CPU_MHZ 324)
 ENDIF()
 # TODO: 2040
 IF(RGB_TV)
@@ -138,9 +155,9 @@ add_subdirectory(drivers/psram)
 
 #target_compile_definitions(${PROJECT_NAME} PRIVATE VGA)
 
-# Sharp MZ-700 firmware: HDMI-DVI or HDMI-HSTX + USB keyboard.
-if(NOT (HDMI_DVI OR HDMI_HSTX) OR RGB_TV OR SOFTTV OR TFT OR HDMI OR NOT KBDUSB)
-    message(FATAL_ERROR "pico-mz700 supports HDMI_DVI or HDMI_HSTX, and KBDUSB")
+# Sharp MZ-700 firmware: HDMI, VGA or composite + USB keyboard.
+if(RGB_TV OR TFT OR HDMI OR NOT KBDUSB)
+    message(FATAL_ERROR "KBDUSB and HDMI_DVI, HDMI_HSTX, VGA_DRV or SOFTTV are required")
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/MzZ80.cmake")

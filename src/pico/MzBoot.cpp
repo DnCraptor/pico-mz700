@@ -110,7 +110,11 @@ static Ps2Kbd_Mrmltr ps2(pio1, KBD_CLOCK_PIN, onPs2);
 void __not_in_flash_func(videoCore)() {
     graphics_init();
     multicore_fifo_push_blocking(1);
-#ifdef HDMI_HSTX
+#if defined(VGA_DRV)
+    vga_core_loop();
+#elif defined(SOFTTV)
+    tv_core_loop();
+#elif defined(HDMI_HSTX)
     hdmi_hstx_core_loop();
 #else
     hdmi_dvi_core_loop();
@@ -1107,7 +1111,7 @@ int main() {
     else iplFromSd = cgromFromSd = false;
     applyActiveRoms();
     if (sdReady) openBrowser(romProblem ? romProblem
-        : "Enter: run MZT/MZF, Esc: monitor, F9: ROMs");
+        : "Enter: run, Esc: monitor, F9: ROMs");
     else {
         browserOpen = false;
         suppressGuest = true;

@@ -1,4 +1,10 @@
-﻿v0.2.6
+﻿v0.2.7
+- VGA 640x480@60 for Murmulator 1.x and 2.0, RP2040 and RP2350: -DVGA_DRV=ON.
+- Software composite PAL/NTSC for m1p2 and m2p2: -DSOFTTV=ON, -DTV_NTSC=ON.
+  Both drivers are the same as in pico-mz.
+- The hint line of the cassette browser is no longer cut.
+
+v0.2.6
 - HDMI with audio on the RP2350 HSTX block for m2p2 and PCp2: -DHDMI_HSTX=ON,
   HDMI-HSTX files. Same driver as pico-mz.
 - HDMI-DVI: the scanline interrupt no longer touches flash.
