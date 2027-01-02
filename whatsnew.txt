@@ -1,4 +1,19 @@
-﻿v0.3.0
+﻿v0.3.1
+- RP2350: the Z80 is now z80-core (Cortex-M33 assembly), taken from
+  frank-spectrum. MZ-800 keeps real time in every load measured: 39% of core 0
+  when filling the screen (was 121%), 63% in LDIR to the screen (150%), 45%
+  when polling port CEh (229%); the MZ-700 monitor takes 22% (72%). RP2040
+  keeps Z80_JLS.
+- MZ-800 video, VRAM, PSG and 8253 are faster and run from SRAM.
+- Sound: 8253 edges fall into their own 48 kHz sample.
+- Keyboard: Shift+2 is " again, + and = can be typed, the numeric keypad works,
+  Home on MZ-800 is BREAK only (the down arrow glyph is on Scroll Lock).
+- MZ-800: a PIO interrupt is acknowledged in IM 1 too.
+- The tape browser and the ROM picker list files after the 15th.
+- A changed SD card is read without a reboot.
+- The menus are redrawn only when they change: an open menu no longer flickers on RP2040.
+
+v0.3.0
 - Sharp MZ-800 (MZ-800/811/821/831) support in RP2350 builds: shared
   mz::Machine CPU adapter, 64 KB RAM, four 8 KB VRAM planes, WF/RF controllers,
   hardware scroll, GDG display modes 0-15 (320x200 4/16 colours, 640x200

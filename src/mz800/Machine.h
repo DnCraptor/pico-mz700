@@ -60,6 +60,7 @@ public:
     bool takeVideoDirty(unsigned y, unsigned slot) override {
         const uint8_t bit = uint8_t(1u << slot);
         const bool dirty = (videoDirty_[y] & bit) != 0;
+        if (dirty) allDirty_ = false;
         videoDirty_[y] &= uint8_t(~bit);
         return dirty;
     }
@@ -104,7 +105,7 @@ private:
 
         void reset();
         void write(uint8_t value);
-        void step();
+        void run(unsigned n);
         int32_t sample() const;
     };
 
@@ -113,6 +114,7 @@ private:
     uint8_t vram_[4][PlaneSize]{};
     uint8_t keys_[10]{};
     uint8_t videoDirty_[Height]{};
+    bool allDirty_ = false; // nothing has been taken since invalidateVideo()
 
     // Memory banking flags (I/O ports E0..E6 and IN E0/E1).
     bool rom0000_ = true;
@@ -131,6 +133,8 @@ private:
     uint8_t rfPlane_ = 0x01;
     uint8_t rfSearch_ = 0;
     uint8_t wfRfBank_ = 0;
+    uint8_t writePlanes_[2]{};   // see updateVramAccess()
+    uint8_t writeSelected_[2]{};
     uint16_t scrollSsa_ = 0;
     uint16_t scrollSea_ = 125 << 6;
     uint16_t scrollSw_ = 125 << 6;
@@ -182,6 +186,7 @@ private:
 
     void mapChange();
     void updateScrollState();
+    void updateVramAccess();
     void setGate700(uint8_t value);
     bool hblnActive() const;
 
@@ -220,7 +225,7 @@ private:
     void paletteAfterMz700();
     void writeScrollReg(unsigned reg, uint8_t value);
 
-    void audioAdvance(unsigned ticks);
+    void soundAdvance(unsigned ticks);
     void audioEmit();
     void updateIrqState();
 };

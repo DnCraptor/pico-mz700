@@ -14,6 +14,7 @@ constexpr unsigned HblankStartUnits = ActiveLineTicks * 5u;
 void Machine::setRoms(const uint8_t* ipl, const uint8_t* font) {
     ipl_ = ipl;
     font_ = font;
+    ++mapRevision;
     if (font_) std::memcpy(pcg_, font_, sizeof pcg_);
     invalidateVideo();
 }
@@ -25,6 +26,7 @@ void Machine::powerOn() {
     std::memset(keys_, 0, sizeof keys_);
     if (font_) std::memcpy(pcg_, font_, sizeof pcg_);
     monLow_ = monHigh_ = true;
+    ++mapRevision;
     pa_ = 0xff;
     pcOut_ = 0x08;
     ppiControl_ = 0x8b;
@@ -63,6 +65,7 @@ bool Machine::bootTape(uint16_t& entry, uint16_t& stack) {
     // Expose the loaded body at its execution address.
     if (program.load < 0x1000 || program.entry < 0x1000) monLow_ = false;
     if (program.load >= 0xd000 || program.entry >= 0xd000) monHigh_ = false;
+    ++mapRevision;
     tape_.consumeFirstRecord();
     // Monitor handoff state after a successful LOAD.
     ppiControl_ = 0x8a;
@@ -245,9 +248,10 @@ void MZ_HOT(out) Machine::out(uint16_t port, uint8_t v) {
     case 0xe2: monLow_ = true; break;
     case 0xe3: monHigh_ = true; break;
     case 0xe4: monLow_ = true; monHigh_ = true; break;
-    case 0xe5: case 0xe6: break; // optional memory lock; unused by MZ-700 software here
-    default: (void)v; break;
+    case 0xe5: case 0xe6: return; // optional memory lock; unused by MZ-700 software here
+    default: (void)v; return;
     }
+    ++mapRevision;
 }
 
 void MZ_HOT(advance) Machine::advance(unsigned ticks) {
@@ -265,9 +269,20 @@ void MZ_HOT(advance) Machine::advance(unsigned ticks) {
     }
 
     tape_.advance(ticks);
-    pit_.advance(ticks);
+    if (audioSink_) {
+        // From one edge of OUT0 to the next, so that the sound has each of
+        // them in its place and not at the end of the batch.
+        for (unsigned left = ticks; left;) {
+            const unsigned edge = pit_.ticksToEdge();
+            const unsigned n = edge < left ? edge : left;
+            beeper_.advance(n, pit_.output(0), audioSink_);
+            pit_.advance(n);
+            left -= n;
+        }
+    } else {
+        pit_.advance(ticks);
+    }
     speaker_ = pit_.output(0);
-    if (audioSink_) beeper_.advance(ticks, speaker_, audioSink_);
 
     // Raster timing: 312 lines, 227.2 T-states per line.
     uint64_t remaining = uint64_t(ticks) * 5u;

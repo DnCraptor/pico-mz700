@@ -74,7 +74,7 @@ set(CPU_MHZ 400)
 #set(CPU_MHZ 500)
 #set(CPU_MHZ 520)
 
-set (PORT_VERSION "0.3.0")
+set (PORT_VERSION "0.3.1")
 
 # MZ-700: 640x480@60 is the default; 800x600 is retained for A/B tests.
 option(MZ_HDMI_640 "Use 640x480 HDMI instead of 800x600" ON)

@@ -1,9 +1,16 @@
 ﻿# SPDX-License-Identifier: GPL-3.0-or-later
 # Shared firmware and native-test CPU dependency selection.
-set(MZ_Z80_BACKEND "JLS" CACHE STRING "Z80 backend: JLS (fast) or CHIPS (reference)")
-set_property(CACHE MZ_Z80_BACKEND PROPERTY STRINGS JLS CHIPS)
+# CORE is z80-core: Cortex-M33 assembly on RP2350, its C twin elsewhere.
+# JLS is for the Cortex-M0+ of RP2040, where the assembly does not run.
+if(PICO_RP2350 AND NOT PICO_RISCV)
+    set(mz_z80_default CORE)
+else()
+    set(mz_z80_default JLS)
+endif()
+set(MZ_Z80_BACKEND "${mz_z80_default}" CACHE STRING "Z80 backend: CORE (RP2350) or JLS (RP2040)")
+set_property(CACHE MZ_Z80_BACKEND PROPERTY STRINGS CORE JLS)
 set(MZ_JLS_SOURCE_DIR "" CACHE PATH "Local checkout of the pinned JLS donor")
-set(MZ_CHIPS_INCLUDE_DIR "" CACHE PATH "Directory containing floooh/chips z80.h")
+set(MZ_Z80CORE_DIR "${CMAKE_CURRENT_LIST_DIR}/../z80-core")
 
 function(mz_add_z80 target source_dir)
     include(FetchContent)
@@ -72,24 +79,21 @@ function(mz_add_z80 target source_dir)
         target_sources(${target} PRIVATE "${source_dir}/CpuJls.cpp" "${jls_generated}")
         target_include_directories(${target} PRIVATE "${source_dir}" "${jls_include}" "${jls_root}/include")
         target_compile_definitions(${target} PRIVATE MZ_Z80_JLS=1)
-    elseif(MZ_Z80_BACKEND STREQUAL "CHIPS")
-        if(NOT MZ_CHIPS_INCLUDE_DIR)
-            FetchContent_Declare(chips
-                GIT_REPOSITORY https://github.com/floooh/chips.git
-                GIT_TAG 7ef8776f637a6424ac615da64de6b968b06de791)
-            FetchContent_GetProperties(chips)
-            if(NOT chips_POPULATED)
-                FetchContent_Populate(chips)
-            endif()
-            set(MZ_CHIPS_INCLUDE_DIR "${chips_SOURCE_DIR}/chips")
+    elseif(MZ_Z80_BACKEND STREQUAL "CORE")
+        if(PICO_ON_DEVICE)
+            set(run_source z80_run_m33.S)
+        else()
+            set(run_source z80_run.c)
         endif()
-        if(NOT EXISTS "${MZ_CHIPS_INCLUDE_DIR}/z80.h")
-            message(FATAL_ERROR "MZ_CHIPS_INCLUDE_DIR must contain z80.h")
-        endif()
-        target_sources(${target} PRIVATE "${source_dir}/Cpu.cpp")
-        target_include_directories(${target} PRIVATE "${source_dir}" "${MZ_CHIPS_INCLUDE_DIR}")
+        target_sources(${target} PRIVATE
+            "${source_dir}/../mz/CpuZ80Core.cpp"
+            "${MZ_Z80CORE_DIR}/src/z80.c"
+            "${MZ_Z80CORE_DIR}/src/${run_source}")
+        target_include_directories(${target} PRIVATE "${source_dir}" "${source_dir}/.."
+            "${MZ_Z80CORE_DIR}/include" "${MZ_Z80CORE_DIR}/src")
+        target_compile_definitions(${target} PRIVATE Z80_CONFIG_H="mz/z80_config.h" MZ_Z80_CORE=1)
     else()
-        message(FATAL_ERROR "MZ_Z80_BACKEND must be JLS or CHIPS")
+        message(FATAL_ERROR "MZ_Z80_BACKEND must be CORE or JLS")
     endif()
     message(STATUS "MZ Z80 backend: ${MZ_Z80_BACKEND}")
 endfunction()

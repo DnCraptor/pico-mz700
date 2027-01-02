@@ -9,7 +9,8 @@ MZ-700 и MZ-800 написаны с нуля для этого репозито
 
 Общее для обеих машин:
 
-- Z80 (Z80_JLS), 3,546894 МГц, 64 КБ RAM; общий адаптер CPU для MZ-700 и MZ-800;
+- Z80 3,546894 МГц, 64 КБ RAM; на RP2350 — z80-core (ассемблер Cortex-M33),
+  на RP2040 — Z80_JLS;
 - 8255 PPI: клавиатурная матрица 10×8, порт C (лента, мотор, INTMASK, VBLANK);
 - 8253 PIT/CTC: три канала; CTC0 — звук, CTC1 — строчная частота,
   OUT1 → CLK2, OUT2 + PC2 → прерывание Z80;
@@ -146,28 +147,28 @@ MZ-800 поддерживается только в сборках для RP2350
 `PCp2`, `DVp2`, `z0p2`). Сборки RP2040 (`p1`) остаются MZ-700-only: в 264 КБ
 SRAM не помещаются оба машинных ядра вместе с буфером кадра.
 
-Файлы версии 0.3.0 (`bin/Release/`):
+Файлы версии 0.3.1 (`bin/Release/`):
 
-- `m1p1-mz700-252-HDMI-DVI-0.3.0.uf2` — RP2040 / Murmulator 1.x;
-- `m1p1-mz700-252-VGA-0.3.0.uf2` — то же, VGA;
-- `m1p2-mz700-252-HDMI-DVI-0.3.0.uf2` — RP2350 / Murmulator 1.x;
-- `m1p2-mz700-252-VGA-0.3.0.uf2` — то же, VGA;
-- `m1p2-mz700-324-TV-SOFT-PAL-0.3.0.uf2` — то же, композит PAL;
-- `m1p2-mz700-315-TV-SOFT-NTSC-0.3.0.uf2` — то же, композит NTSC;
-- `m2p1-mz700-252-HDMI-DVI-0.3.0.uf2` — RP2040 / Murmulator 2.0;
-- `m2p1-mz700-252-VGA-0.3.0.uf2` — то же, VGA;
-- `m2p2-mz700-252-HDMI-DVI-0.3.0.uf2` — RP2350 / Murmulator 2.0;
-- `m2p2-mz700-252-HDMI-HSTX-0.3.0.uf2` — то же, HDMI со звуком;
-- `m2p2-mz700-252-VGA-0.3.0.uf2` — RP2350 / Murmulator 2.0, VGA;
-- `m2p2-mz700-324-TV-SOFT-PAL-0.3.0.uf2` — RP2350 / Murmulator 2.0, композит PAL;
-- `m2p2-mz700-315-TV-SOFT-NTSC-0.3.0.uf2` — RP2350 / Murmulator 2.0, композит NTSC;
-- `PCp1-mz700-252-HDMI-DVI-PWM-0.3.0.uf2` — RP2040 / Olimex PICO-PC;
-- `PCp2-mz700-252-HDMI-DVI-PWM-0.3.0.uf2` — RP2350 / Olimex PICO-PC;
-- `PCp2-mz700-252-HDMI-HSTX-PWM-0.3.0.uf2` — то же, HDMI со звуком;
-- `DVp1-mz700-252-HDMI-DVI-I2S-0.3.0.uf2` — RP2040 / Pimoroni Pico DV;
-- `DVp2-mz700-252-HDMI-DVI-I2S-0.3.0.uf2` — RP2350 / Pimoroni Pico DV;
-- `z0p1-mz700-252-HDMI-DVI-0.3.0.uf2` — RP2040 / Waveshare RP2040-PiZero;
-- `z0p2-mz700-252-HDMI-DVI-0.3.0.uf2` — RP2350B / Waveshare RP2350-PiZero.
+- `m1p1-mz700-252-HDMI-DVI-0.3.1.uf2` — RP2040 / Murmulator 1.x;
+- `m1p1-mz700-252-VGA-0.3.1.uf2` — то же, VGA;
+- `m1p2-mz700-252-HDMI-DVI-0.3.1.uf2` — RP2350 / Murmulator 1.x;
+- `m1p2-mz700-252-VGA-0.3.1.uf2` — то же, VGA;
+- `m1p2-mz700-324-TV-SOFT-PAL-0.3.1.uf2` — то же, композит PAL;
+- `m1p2-mz700-315-TV-SOFT-NTSC-0.3.1.uf2` — то же, композит NTSC;
+- `m2p1-mz700-252-HDMI-DVI-0.3.1.uf2` — RP2040 / Murmulator 2.0;
+- `m2p1-mz700-252-VGA-0.3.1.uf2` — то же, VGA;
+- `m2p2-mz700-252-HDMI-DVI-0.3.1.uf2` — RP2350 / Murmulator 2.0;
+- `m2p2-mz700-252-HDMI-HSTX-0.3.1.uf2` — то же, HDMI со звуком;
+- `m2p2-mz700-252-VGA-0.3.1.uf2` — RP2350 / Murmulator 2.0, VGA;
+- `m2p2-mz700-324-TV-SOFT-PAL-0.3.1.uf2` — RP2350 / Murmulator 2.0, композит PAL;
+- `m2p2-mz700-315-TV-SOFT-NTSC-0.3.1.uf2` — RP2350 / Murmulator 2.0, композит NTSC;
+- `PCp1-mz700-252-HDMI-DVI-PWM-0.3.1.uf2` — RP2040 / Olimex PICO-PC;
+- `PCp2-mz700-252-HDMI-DVI-PWM-0.3.1.uf2` — RP2350 / Olimex PICO-PC;
+- `PCp2-mz700-252-HDMI-HSTX-PWM-0.3.1.uf2` — то же, HDMI со звуком;
+- `DVp1-mz700-252-HDMI-DVI-I2S-0.3.1.uf2` — RP2040 / Pimoroni Pico DV;
+- `DVp2-mz700-252-HDMI-DVI-I2S-0.3.1.uf2` — RP2350 / Pimoroni Pico DV;
+- `z0p1-mz700-252-HDMI-DVI-0.3.1.uf2` — RP2040 / Waveshare RP2040-PiZero;
+- `z0p2-mz700-252-HDMI-DVI-0.3.1.uf2` — RP2350B / Waveshare RP2350-PiZero.
 
 ### VGA и композит
 
@@ -257,6 +258,11 @@ MZ-700); ленты можно класть в `/mz700/games`. При выбор
 - **F12** — сброс текущей машины (MZ-700 или MZ-800);
 - в браузере: Up/Down, PgUp/PgDn, Enter (войти в каталог / выбрать ленту),
   Backspace (на уровень выше), Esc (закрыть);
+- SD-карту можно поменять на ходу: новая читается при открытии браузера (F10),
+  лента со старой карты при этом извлекается;
+- знаки стоят там же, где на клавиатуре Sharp: `Shift`+`2` — `"`,
+  `Shift`+`;` — `+`, `Shift`+`'` — `*`, `Shift`+`-` — `=`; `Home` и `Pause` —
+  BREAK, `PgUp` — `_`; цифровой блок работает целиком, вместе с `+` и `*`;
 - MZ-700: MZT/MZF с атрибутом `01h` загружается в RAM и запускается сразу;
 - MZ-700: остальные ленты монтируются как кассета и запускается монитор:
   введите `L` и Enter;
@@ -264,7 +270,7 @@ MZ-700); ленты можно класть в `/mz700/games`. При выбор
   `L` и Enter — монитор сам включит мотор и прочитает ленту;
 - клавиатура MZ-800: буквы/цифры/Shift/CR/пробел как на PC; `Esc` = GRAPH,
   `F7` = GRAPH, `CapsLock` или `F6` = ALPHA, `Tab` = TAB, `PgUp` = BLANK
-  (`_`), `Home` = стрелка вниз (символ), стрелки = курсор.
+  (`_`), `Scroll Lock` = стрелка вниз (символ), `Home` = BREAK, стрелки = курсор.
 
 Встроенный ROM `1Z-013A` — это **монитор**, а не BASIC. BASIC в MZ-700 не
 находится в ROM: его загружают с кассеты командой монитора `L`. Поэтому
@@ -283,21 +289,24 @@ OSD меню рисуется в родной ширине MZ-700 — 40 кол�
 cmake -S tests/mz700 -B build-tests -G Ninja -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ `
   "-DCMAKE_MAKE_PROGRAM=C:/Users/New/.pico-sdk/ninja/v1.13.2/ninja.exe"
 cmake --build build-tests
-.\build-tests\mz700_tests.exe
+ctest --test-dir build-tests
 
 cmake -S tests/mz800 -B build-tests-mz800 -G Ninja -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ `
   "-DCMAKE_MAKE_PROGRAM=C:/Users/New/.pico-sdk/ninja/v1.13.2/ninja.exe"
 cmake --build build-tests-mz800
-.\build-tests-mz800\mz800_tests.exe
+ctest --test-dir build-tests-mz800
 ```
+
+Все тесты выполняются дважды: с z80-core (здесь — его вариант на C) и с Z80_JLS.
 
 MZ-700: проверяются карта памяти и банки, видео и dirty-строки, клавиатура и
 PPI, PIT, прерывания, тайминг кадра, beeper 48 кГц, MZT/MZF и прямая загрузка,
 выполнение Z80.
 
 MZ-800: банки E0h–E6h, IN E0/E1, запрещённая область E5/E6, MZ-700-совместимая
-карта памяти и DMD 0Ch–0Fh, PPI/клавиатура, CTC2 и PIO/IM2-вектор (включая
-выполнение реальной программы Z80 с переходом по таблице IM2), PSG и CTC0,
+карта памяти и DMD 0Ch–0Fh, PPI, раскладка клавиатуры обеих машин, CTC2 и PIO/IM2-вектор (включая
+выполнение реальной программы Z80 с переходом по таблице IM2 и подтверждение
+в IM1), PSG и CTC0,
 режимы GDG 0–7 (палитра IGRB, PALGRP, PLT0–3, 320/640), текст MZ-700 из
 CG-RAM, контроллеры WF/RF и аппаратный скролл, dirty-строки.
 
@@ -346,7 +355,8 @@ CG-RAM, контроллеры WF/RF и аппаратный скролл, dirty
 
 Код репозитория распространяется по **GPL-3.0-or-later** (см. `COPYING.txt`).
 Платформенный слой и драйверы взяты из `DnCraptor/pico-mz` и сохраняют свои
-лицензии; Z80_JLS — GPL-3.0; libdvi/Pico SDK/TinyUSB/FatFs — согласно их
+лицензии; z80-core (Mikhail Matveev) — GPL-3.0-or-later, каталог `z80-core`;
+Z80_JLS — GPL-3.0; libdvi/Pico SDK/TinyUSB/FatFs — согласно их
 лицензиям. Аппаратное поведение MZ-700 сверялось с монитором 1Z-013A и
 документацией sharpmz.org. Поведение MZ-800 (карта памяти, GDG, VRAM, порты,
 PSG, тайминги) сверялось с открытым эталоном `mz800emu` (GPL-3.0) и его

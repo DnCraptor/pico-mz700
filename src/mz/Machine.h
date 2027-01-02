@@ -36,6 +36,9 @@ public:
     // ports (reference mz800emu regDBUS_latch).
     uint8_t lastBusRead = 0;
     uint8_t ghostByte = 0;
+    // Changes whenever memoryPage() may return something new, so that the CPU
+    // adapter rebuilds its page tables only then.
+    uint32_t mapRevision = 1;
 
     virtual Model model() const = 0;
     virtual const char* modelName() const = 0;

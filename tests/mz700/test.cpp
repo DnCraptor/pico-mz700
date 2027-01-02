@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <initializer_list>
 #include <cstring>
 #include <cstdio>
 #include <cstdint>
@@ -322,11 +323,47 @@ static void testCpu() {
     CHECK(m.read(0xc000) == 0x42);
 }
 
+// Many clocks at once must be the same as one after another.
+static void testPitBatches() {
+    uint32_t rnd = 1;
+    const auto next = [&] { return (rnd = rnd * 1103515245u + 12345u) >> 16; };
+    for (unsigned round = 0; round < 4000; ++round) {
+        Pit8253 a, b;
+        const unsigned mode = next() % 6, bcd = next() & 1;
+        const unsigned value = next() % 3 ? next() % 24 : next();
+        for (auto* p : {&a, &b}) {
+            p->write(3, uint8_t(0x30 | (mode << 1) | bcd));
+            p->write(0, uint8_t(value));
+            p->write(0, uint8_t(value >> 8));
+        }
+        for (unsigned step = 0; step < 12; ++step) {
+            if (next() % 4 == 0) {
+                const bool high = next() & 1;
+                a.gate(0, high);
+                b.gate(0, high);
+            }
+            const unsigned n = next() % 3 ? next() % 40 : next() % 70000;
+            a.clocks(0, n);
+            for (unsigned i = 0; i < n; ++i) b.clock(0);
+            bool same = a.output(0) == b.output(0);
+            for (auto* p : {&a, &b}) p->write(3, 0x00);
+            same &= a.read(0) == b.read(0);
+            same &= a.read(0) == b.read(0);
+            if (!same) {
+                std::printf("FAIL 8253 mode %u bcd %u value %u, %u clocks\n", mode, bcd, value, n);
+                ++failures;
+                return;
+            }
+        }
+    }
+}
+
 int main() {
     testMemoryMap();
     testVideo();
     testKeyboardPpi();
     testPit();
+    testPitBatches();
     testMachineIrq();
     testFrameAndAudio();
     testTape();

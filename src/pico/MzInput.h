@@ -57,7 +57,7 @@ inline void applyInput(Machine& m, const InputReport& ps2,
             if (mz800 && row == 0) {
                 if (bit == 3) hid = 0x2b;      // TAB
                 else if (bit == 4) hid = 0x39; // ALPHA -> CapsLock
-                else if (bit == 5) hid = 0x4a; // DOWN_ARROW glyph
+                else if (bit == 5) hid = 0x47; // DOWN_ARROW glyph -> Scroll Lock
                 else if (bit == 6) hid = 0x29; // GRAPH -> Esc
                 else if (bit == 7) hid = 0x4b; // BLANK
             }
@@ -65,15 +65,21 @@ inline void applyInput(Machine& m, const InputReport& ps2,
             // Natural aliases that MAME maps in the same matrix position.
             if (row == 0 && bit == 4) down |= held(0x3f); // F6 = Alpha
             if (row == 0 && bit == 6) down |= held(0x40); // F7 = Graph
-            if (row == 0 && bit == 1) down |= held(0x34) || (held(0x33) && shift); // ':' / '*'
-            if (row == 0 && bit == 2) down |= held(0x33) && !shift; // ';' / '+'
-            if (row == 0 && bit == 7) down |= held(0x2d) && shift; // '_' / BLANK
-            if (row == 1 && bit == 5) down |= (held(0x32) || (held(0x1f) && shift)) && shift; // '@' via Shift+2
+            if (row == 0 && bit == 1) down |= held(0x34) || held(0x55); // ':' / '*'
+            if (row == 0 && bit == 2) down |= held(0x33) || held(0x57); // ';' / '+'
+            if (row == 0 && bit == 0) down |= held(0x58); // keypad Enter
+            if (row == 1 && bit == 5) down |= held(0x32) && shift;
             if (row == 6 && bit == 7) down |= held(0x4e); // PageDown = backslash
             if (row == 7 && bit == 1) down |= (held(0x38) && shift) || held(0x4d); // '?' / End
-            if (row == 7 && bit == 0) down |= held(0x38) && !shift;
+            if (row == 7 && bit == 0) down |= (held(0x38) && !shift) || held(0x54);
             if (row == 7 && bit == 6) down |= held(0x2a); // Backspace = DEL/HOME
-            if (row == 8 && bit == 0) down |= shift;
+            if (row == 5) down |= held(uint8_t(0x60 - bit)); // keypad 8..1
+            if (row == 6 && bit == 0) down |= held(0x63); // keypad '.'
+            if (row == 6 && bit == 2) down |= held(0x61); // keypad 9
+            if (row == 6 && bit == 3) down |= held(0x62); // keypad 0
+            if (row == 6 && bit == 5) down |= held(0x56); // keypad '-'
+            // '*' and '+' of the keypad are shifted keys here.
+            if (row == 8 && bit == 0) down |= shift || held(0x55) || held(0x57);
             if (row == 8 && bit == 6) down |= ctrl;
             if (row == 8 && bit == 7) down |= held(0x48); // Pause = Break
             m.key(row, bit, down);
@@ -81,11 +87,3 @@ inline void applyInput(Machine& m, const InputReport& ps2,
     }
 }
 } // namespace mz
-
-namespace mz700 {
-// Backward compatibility for older MZ-700-only callers.
-inline void applyInput(Machine& m, const InputReport& ps2,
-                       const InputReport& usb) {
-    mz::applyInput(m, ps2, usb, false);
-}
-} // namespace mz700

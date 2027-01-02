@@ -17,8 +17,53 @@ public:
     void advance(unsigned ticks) {
         const unsigned total = divider_ + ticks;
         divider_ = uint8_t(total & (Clock0Divider - 1));
-        unsigned clocks = total / Clock0Divider;
-        while (clocks--) clock(0);
+        clocks(0, total / Clock0Divider);
+    }
+    // CPU T-states until OUT0 may change; UINT32_MAX if it will not.
+    __attribute__((always_inline)) inline unsigned ticksToEdge() const {
+        const unsigned q = quiet(0);
+        return q >= UINT32_MAX / Clock0Divider - 1 ? UINT32_MAX
+            : (q + 1) * Clock0Divider - divider_;
+    }
+
+    // Clocks that timer n takes without an output change, UINT32_MAX if any.
+    __attribute__((always_inline)) inline unsigned quiet(unsigned n) const {
+        const auto& c = counters_[n];
+        if (c.state == State::Idle || c.state == State::Armed) return UINT32_MAX;
+        if (c.state == State::Load)
+            return !c.gate && (c.mode == 2 || c.mode == 3) ? UINT32_MAX : 0;
+        if (c.state == State::Strobe) return 0;
+        if (stopped(c) || c.state == State::Done) return UINT32_MAX;
+        if (c.mode == 3) return c.half ? c.half - 1 : 0;
+        const unsigned keep = c.mode == 2 ? 2 : 1;
+        return c.count > keep ? c.count - keep : 0;
+    }
+    // k clocks at once; k must not exceed quiet(n).
+    __attribute__((always_inline)) inline void skip(unsigned n, unsigned k) {
+        auto& c = counters_[n];
+        if (stopped(c)) return;
+        if (c.state == State::Done) decrement(c, k % modulus(c));
+        else if (c.state == State::Run) {
+            if (c.mode == 3) {
+                c.half -= k;
+                decrement(c, 2 * k);
+            } else {
+                c.count -= k;
+            }
+        }
+    }
+    // The same as k calls of clock(n).
+    __attribute__((always_inline)) inline void clocks(unsigned n, unsigned k) {
+        while (k) {
+            const unsigned q = quiet(n);
+            if (q >= k) {
+                skip(n, k);
+                return;
+            }
+            if (q) skip(n, q);
+            clock(n);
+            k -= q + 1;
+        }
     }
 
     // Timer 1 is clocked by the raster line rate: one falling edge per line.
@@ -126,8 +171,7 @@ public:
             setOut(n, true);
             c.state = State::Done;
         }
-        if (!c.gate && (c.mode == 0 || c.mode == 2 || c.mode == 3 || c.mode == 4))
-            return;
+        if (stopped(c)) return;
         if (c.state == State::Done) {
             decrement(c, 1);
             return;
@@ -181,6 +225,9 @@ private:
     Counter counters_[3]{};
     uint8_t divider_ = 0;
 
+    static bool stopped(const Counter& c) {
+        return !c.gate && (c.mode == 0 || c.mode == 2 || c.mode == 3 || c.mode == 4);
+    }
     static uint32_t modulus(const Counter& c) { return c.bcd ? 10000u : 65536u; }
     static uint32_t decode(uint16_t word, bool bcd) {
         if (!word) return bcd ? 10000u : 65536u;

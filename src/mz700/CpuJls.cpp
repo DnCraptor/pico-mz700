@@ -1,5 +1,6 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Z80_JLS bus adapter shared by the MZ-700 and MZ-800 machine cores.
+// Used on RP2040, where the assembly of z80-core does not run.
 #include "mz/Cpu.h"
 #include "HotCode.h"
 #include "Z80_JLS/z80.h"
@@ -13,13 +14,23 @@ struct Bus {
     // Set by Z80::interrupt() (interruptHandlingTime(7)) and consumed by
     // the IM2 vector fetch.  push(PC) uses poke8 and leaves it set.
     bool vectorPending = false;
+    bool irq = false;   // INT line, kept up to date by sync() and the bus
+    uint8_t last = 0;   // last byte on the data bus
+    uint32_t mapRevision = 0;
 
     void remap() {
         for (unsigned p = 0; p < 32; ++p) pages[p] = machine->memoryPage(p);
+        mapRevision = machine->mapRevision;
     }
+    void checkMap() {
+        if (mapRevision != machine->mapRevision) remap();
+    }
+    void updateIrq() { irq = machine->irqActive(); }
+    void latch() { machine->lastBusRead = machine->ghostByte = last; }
     void sync() {
         machine->advance(spent - synced);
         synced = spent;
+        updateIrq();
     }
     void add(unsigned ticks) {
         spent += ticks;
@@ -34,10 +45,10 @@ struct Bus {
             v = p[a & 0x7ff];
         } else {
             if ((a & 0xfff0) == 0xe000) sync();
+            latch();
             v = machine->read(a);
         }
-        machine->lastBusRead = v;
-        machine->ghostByte = v;
+        last = v;
         return v;
     }
     void write(uint16_t a, uint8_t v) {
@@ -47,8 +58,9 @@ struct Bus {
         } else {
             if ((a & 0xfff0) == 0xe000) sync();
             machine->write(a, v);
+            if ((a & 0xfff0) == 0xe000) updateIrq();
         }
-        machine->ghostByte = v;
+        last = v;
     }
 };
 static Bus bus;
@@ -73,6 +85,7 @@ uint16_t MZ_HOT(jls_read16) Z80Ops::peek16(uint16_t a) {
         bus.vectorPending = false;
         if (bus.machine) {
             const int v = bus.machine->interruptVectorByte();
+            bus.updateIrq();
             if (v >= 0) {
                 const uint16_t table =
                     uint16_t((a & 0xff00u) | (unsigned(v) & 0xfeu));
@@ -93,18 +106,21 @@ uint8_t MZ_HOT(jls_in) Z80Ops::inPort(uint16_t a) {
     bus.vectorPending = false;
     bus.transfer(a, 4);
     bus.sync();
+    bus.latch();
     const uint8_t v = bus.machine->in(a);
-    bus.machine->ghostByte = v;
-    bus.remap();
+    bus.last = v;
+    bus.checkMap();
+    bus.updateIrq();
     return v;
 }
 void MZ_HOT(jls_out) Z80Ops::outPort(uint16_t a, uint8_t v) {
     bus.vectorPending = false;
     bus.transfer(a, 4);
     bus.sync();
-    bus.machine->ghostByte = v;
+    bus.last = v;
     bus.machine->out(a, v);
-    bus.remap();
+    bus.checkMap();
+    bus.updateIrq();
 }
 void MZ_HOT(jls_internal) Z80Ops::addressOnBus(uint16_t, int32_t ticks) {
     bus.add(unsigned(ticks));
@@ -113,10 +129,17 @@ void Z80Ops::interruptHandlingTime(int32_t ticks) {
     bus.add(unsigned(ticks));
     // Z80::interrupt() calls this with 7 before push(PC) and the optional
     // IM2 table fetch.  NMI uses 1 and never fetches an IM2 vector.
-    if (ticks == 7) bus.vectorPending = true;
+    if (ticks != 7 || !bus.machine) return;
+    if (Z80::getIM() == Z80::IntMode::IM2) {
+        bus.vectorPending = true;
+    } else {
+        // The device that waits for the acknowledge gets it in IM 0/1 too.
+        bus.machine->interruptVectorByte();
+        bus.updateIrq();
+    }
 }
 bool Z80Ops::isActiveINT() {
-    return bus.machine && bus.machine->irqActive();
+    return bus.irq;
 }
 void Z80Ops::addTstates(int32_t ticks, bool) { bus.add(unsigned(ticks)); }
 
@@ -142,10 +165,13 @@ void MZ_HOT(jls_run) Cpu::run(unsigned ticks) {
         return;
     }
     const unsigned limit = ticks - debt_;
-    bus.machine = &machine_;
     bus.spent = bus.synced = 0;
     bus.vectorPending = false;
-    bus.remap();
+    if (bus.machine != &machine_ || bus.mapRevision != machine_.mapRevision) {
+        bus.machine = &machine_;
+        bus.remap();
+    }
+    bus.updateIrq();
     while (bus.spent < limit) {
         Z80::execute();
         if (bus.spent - bus.synced >= mz::LineTicks) bus.sync();

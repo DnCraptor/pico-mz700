@@ -29,6 +29,20 @@ inline uint8_t igrbFromMzColor(unsigned c) {
 inline uint16_t wrap13(uint16_t v) {
     return uint16_t(v & 0x1fffu);
 }
+
+// Bit n of a byte to bit 0 of nibble n.
+inline uint32_t spread(uint32_t b) {
+    b = (b | (b << 12)) & 0x000f000fu;
+    b = (b | (b << 6)) & 0x03030303u;
+    return (b | (b << 3)) & 0x11111111u;
+}
+// Bit n of four to all of byte n.
+inline uint32_t byteMask(uint32_t n) {
+    return ((n * 0x00204081u) & 0x01010101u) * 0xffu;
+}
+inline void put32(uint8_t* dst, uint32_t v) {
+    __builtin_memcpy(dst, &v, sizeof v);
+}
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -73,20 +87,23 @@ void Machine::Psg::write(uint8_t value) {
         c.latchDivider = value & 0x0fu;
         return;
     }
-    c.divider = uint16_t((unsigned(value) << 4) | c.latchDivider);
+    c.divider = uint16_t((unsigned(value & 0x3fu) << 4) | c.latchDivider);
 }
 
-void Machine::Psg::step() {
+// n internal steps at once: every counter runs from one reload to the next.
+void MZ_HOT(mz800_psg) Machine::Psg::run(unsigned n) {
     for (auto& c : tone) {
         if (c.divider == 1) {
             c.output = 1;
-        } else if (c.timer == 0) {
-            const unsigned d = c.divider ? c.divider : 1024u;
-            c.timer = uint16_t(d - 1);
-            c.output ^= 1u;
-        } else {
-            --c.timer;
+            continue;
         }
+        unsigned left = n;
+        while (left > c.timer) {
+            left -= c.timer + 1u;
+            c.timer = uint16_t((c.divider ? c.divider : 1024u) - 1u);
+            c.output ^= 1u;
+        }
+        c.timer = uint16_t(c.timer - left);
     }
     const unsigned divType = noise.divType & 3u;
     const unsigned tone2 = tone[2].divider;
@@ -94,25 +111,22 @@ void Machine::Psg::step() {
         noise.output = 1;
         return;
     }
-    if (noise.timer == 0) {
-        if (divType == 3) {
-            const unsigned d = tone2 ? tone2 : 1024u;
-            noise.timer = uint16_t(2u * d - 1u);
-        } else {
-            noise.timer = uint16_t((0x20u << divType) - 1u);
-        }
+    const unsigned period = divType == 3 ? 2u * (tone2 ? tone2 : 1024u)
+                                         : 0x20u << divType;
+    while (n > noise.timer) {
+        n -= noise.timer + 1u;
+        noise.timer = uint16_t(period - 1u);
         const uint16_t bit0 = noise.shift & 1u;
         const uint16_t feedback = noise.type
             ? uint16_t(bit0 ^ ((noise.shift >> 1) & 1u))
             : bit0;
         noise.shift = uint16_t((noise.shift >> 1) | (feedback << 14));
         noise.output = uint8_t(noise.shift & 1u);
-    } else {
-        --noise.timer;
     }
+    noise.timer = uint16_t(noise.timer - n);
 }
 
-int32_t Machine::Psg::sample() const {
+int32_t MZ_HOT(mz800_psg_sample) Machine::Psg::sample() const {
     int32_t v = 0;
     for (const auto& c : tone) {
         const int32_t a = PsgVolume[c.atten & 15];
@@ -131,6 +145,7 @@ int32_t Machine::Psg::sample() const {
 void Machine::setRoms(const uint8_t* main, const uint8_t* second) {
     (void)second;
     rom_ = main;
+    mapChange();
     invalidateVideo();
 }
 
@@ -154,6 +169,7 @@ void Machine::powerOn() {
     scrollSw_ = 125u << 6;
     scrollSof_ = 0;
     scrollEnabled_ = false;
+    updateVramAccess();
     cksw_ = 0;
     ppiPa_ = 0xff;
     pc0_ = pc1_ = pc2_ = pc3_ = 0;
@@ -181,6 +197,7 @@ void Machine::powerOn() {
     tempoLines_ = 0;
     lastBusRead = 0;
     ghostByte = 0;
+    mapChange();
     invalidateVideo();
 }
 
@@ -195,25 +212,30 @@ bool Machine::bootTape(uint16_t& entry, uint16_t& stack) {
 void Machine::mapChange() {
     // CPU bank mapping does not change the video source: the GDG always
     // reads the VRAM planes directly.  Only DMD changes invalidate video.
+    ++mapRevision;
 }
 
-void Machine::invalidateVideo() {
-    std::memset(videoDirty_, 3, sizeof videoDirty_);
+void MZ_HOT(mz800_invalidate) Machine::invalidateVideo() {
+    if (allDirty_) return;
+    for (auto& line : videoDirty_) line = 3u;
+    allDirty_ = true;
 }
 
-void Machine::markLineDirty(unsigned y) {
+inline void Machine::markLineDirty(unsigned y) {
     if (y < Height) videoDirty_[y] |= 3u;
 }
 
-void Machine::markNativeVramDirty(uint16_t phy) {
-    if (scrollEnabled_ || mz700Mode()) {
-        invalidateVideo();
-        return;
-    }
+inline void Machine::markNativeVramDirty(uint16_t phy) {
     markLineDirty(phy / 40u);
+    if (scrollEnabled_) {
+        // The places that scrollShift() may have brought here; one too many
+        // only redraws a line.
+        markLineDirty(wrap13(uint16_t(phy - scrollSof_)) / 40u);
+        markLineDirty(wrap13(uint16_t(phy - scrollSof_ + scrollSw_)) / 40u);
+    }
 }
 
-void Machine::markMz700VramDirty(uint16_t offset) {
+inline void Machine::markMz700VramDirty(uint16_t offset) {
     if (dmd0c() || offset < 0x1000) {
         invalidateVideo();
         return;
@@ -246,7 +268,7 @@ void Machine::updateScrollState() {
                      scrollSea_ > scrollSsa_;
 }
 
-uint16_t Machine::scrollShift(uint16_t addr) const {
+inline uint16_t Machine::scrollShift(uint16_t addr) const {
     addr = wrap13(addr);
     if (scrollEnabled_ && addr >= scrollSsa_ && addr < scrollSea_) {
         if (addr >= uint16_t(scrollSea_ - scrollSof_))
@@ -256,13 +278,14 @@ uint16_t Machine::scrollShift(uint16_t addr) const {
     return addr;
 }
 
-bool Machine::cpuScrollApplies() const {
+inline bool Machine::cpuScrollApplies() const {
     if (mz700Mode()) return false;
     if (hicolor()) return true;
     return vbank() == (wfRfBank_ != 0);
 }
 
 void Machine::writeScrollReg(unsigned reg, uint8_t value) {
+    const uint16_t sof = scrollSof_, sw = scrollSw_, ssa = scrollSsa_, sea = scrollSea_;
     switch (reg) {
     case 0x01: // SOF low
         scrollSof_ = uint16_t((scrollSof_ & (3u << 11)) | ((value & 0xffu) << 3));
@@ -280,8 +303,7 @@ void Machine::writeScrollReg(unsigned reg, uint8_t value) {
         scrollSea_ = uint16_t((value & 0x7fu) << 6);
         break;
     case 0x06:
-        border_ = value & 0x0f;
-        invalidateVideo();
+        border_ = value & 0x0f; // not displayed: the picture has no border
         return;
     case 0x07:
         // CKSW superimpose bit: visible on port CEh status bit 2.
@@ -290,19 +312,22 @@ void Machine::writeScrollReg(unsigned reg, uint8_t value) {
     default:
         return;
     }
+    if (sof == scrollSof_ && sw == scrollSw_ && ssa == scrollSsa_ && sea == scrollSea_)
+        return;
+    const bool was = scrollEnabled_;
     updateScrollState();
-    invalidateVideo();
+    if (was || scrollEnabled_) invalidateVideo();
 }
 
 // ---------------------------------------------------------------------------
 // VRAM controllers
 // ---------------------------------------------------------------------------
-uint16_t Machine::vramOffset700(uint16_t addr) const {
+inline uint16_t Machine::vramOffset700(uint16_t addr) const {
     return dmd0c() ? uint16_t((addr >> 1) & 0x1fffu)
                    : uint16_t(addr & 0x1fffu);
 }
 
-uint8_t Machine::vramMz700Read(uint16_t offset) {
+uint8_t MZ_HOT(mz800_vread700) Machine::vramMz700Read(uint16_t offset) {
     offset &= 0x1fff;
     // Fast path used by normal MZ-700 compatible text code.
     if (!rfSearch_ && rfPlane_ == PlaneI) return vram_[0][offset];
@@ -326,7 +351,7 @@ uint8_t Machine::vramMz700Read(uint16_t offset) {
                    ((plane & PlaneIV) ? x4 : uint8_t(~x4)));
 }
 
-void Machine::vramMz700Write(uint16_t offset, uint8_t value) {
+void MZ_HOT(mz800_vwrite700) Machine::vramMz700Write(uint16_t offset, uint8_t value) {
     offset &= 0x1fff;
     auto op = [&](uint8_t old, bool selected) -> uint8_t {
         switch (wfMode_) {
@@ -355,7 +380,7 @@ void Machine::vramMz700Write(uint16_t offset, uint8_t value) {
     markMz700VramDirty(offset);
 }
 
-uint8_t Machine::vramMz800Read(uint16_t offset) {
+uint8_t MZ_HOT(mz800_vread) Machine::vramMz800Read(uint16_t offset) {
     offset &= 0x3fff;
     uint16_t phy = scrw640() ? uint16_t(offset >> 1) : offset;
     if (cpuScrollApplies()) phy = scrollShift(phy);
@@ -409,76 +434,62 @@ uint8_t Machine::vramMz800Read(uint16_t offset) {
     return ret;
 }
 
-void Machine::vramMz800Write(uint16_t offset, uint8_t value) {
-    offset &= 0x3fff;
-    uint16_t phy = scrw640() ? uint16_t(offset >> 1) : offset;
-    if (cpuScrollApplies()) phy = scrollShift(phy);
-    const bool odd = (offset & 1u) != 0;
-
-    // Available plane groups: in 640 modes only the group bits (I for
-    // I/II, III for III/IV) are used; per-plane availability is full.
+// Which planes a write reaches, and which of them are selected: from the write
+// format register and DMD, for even and odd addresses.
+void Machine::updateVramAccess() {
+    // REPLACE/PSET: the selected planes get the value, the other available
+    // ones 0 / a reset.
     unsigned avail = hicolor() ? (PlaneI | PlaneII | PlaneIII | PlaneIV) : 0u;
     avail |= wfRfBank_ ? (PlaneIII | PlaneIV) : (PlaneI | PlaneII);
-    avail &= scrw640() ? (PlaneI | PlaneIII)
-                       : (PlaneI | PlaneII | PlaneIII | PlaneIV);
-    const unsigned availSingle = scrw640()
-        ? (PlaneI | PlaneIII)
-        : (PlaneI | PlaneII | PlaneIII | PlaneIV);
+    for (unsigned odd = 0; odd < 2; ++odd) {
+        // 640 dots: planes I/III hold the even bytes, II/IV the odd ones, and
+        // only the group bits (I for I/II, III for III/IV) count.
+        const unsigned maps = !scrw640() ? 0x0fu
+            : odd ? (PlaneII | PlaneIV) : (PlaneI | PlaneIII);
+        unsigned selected = wfPlane_, usable = avail;
+        if (scrw640()) {
+            const auto group = [](unsigned m) {
+                return ((m & PlaneI) ? (PlaneI | PlaneII) : 0u) |
+                       ((m & PlaneIII) ? (PlaneIII | PlaneIV) : 0u);
+            };
+            selected = group(selected);
+            usable = group(usable);
+        }
+        selected &= maps;
+        writeSelected_[odd] = uint8_t(selected);
+        writePlanes_[odd] = uint8_t((wfMode_ & 4u) ? usable & maps : selected);
+    }
+}
 
-    unsigned we = 0;
+void MZ_HOT(mz800_vwrite) Machine::vramMz800Write(uint16_t offset, uint8_t value) {
+    offset &= 0x3fff;
+    const unsigned odd = offset & 1u;
+    const unsigned planes = writePlanes_[odd];
+    if (!planes) return;
+    uint16_t phy = scrw640() ? uint16_t(offset >> 1) : offset;
+    if (scrollEnabled_ && cpuScrollApplies()) phy = scrollShift(phy);
+    phy &= PlaneSize - 1;
+
+    // new = (old & keep) ^ flip, for selected planes and for the others
+    uint8_t keep = 0, flip = value, otherKeep = 0, otherFlip = 0;
+    if (wfMode_ == 1) keep = 0xff;
+    else if (wfMode_ == 2) keep = uint8_t(~value);
+    else if (wfMode_ == 3) { keep = uint8_t(~value); flip = 0; }
+    else if (wfMode_ == 6) keep = otherKeep = uint8_t(~value);
+    const unsigned selected = writeSelected_[odd];
     for (unsigned p = 0; p < 4; ++p) {
-        bool maps;
-        if (p == 0) maps = !(scrw640() && odd);
-        else if (p == 1) maps = scrw640() ? odd : true;
-        else if (p == 2) maps = !(scrw640() && odd);
-        else maps = scrw640() ? odd : true;
-        if (!maps) continue;
-
-        const unsigned group = scrw640()
-            ? ((p < 2) ? PlaneI : PlaneIII)
-            : (1u << p);
-        const bool selected = (wfPlane_ & group) != 0;
-        if ((wfMode_ & 4u) == 0) {
-            if ((wfPlane_ & group) && (availSingle & group))
-                we |= 1u << p;
-        } else if (avail & group) {
-            // REPLACE/PSET write selected planes with value and the
-            // remaining available planes with 0 / reset.
-            if (selected || (wfMode_ & 4u))
-                we |= 1u << p;
-        }
+        if (!(planes & (1u << p))) continue;
+        uint8_t& cell = vram_[p][phy];
+        cell = (selected & (1u << p)) ? uint8_t((cell & keep) ^ flip)
+                                      : uint8_t((cell & otherKeep) ^ otherFlip);
     }
-
-    auto op = [&](uint8_t old, bool selected) -> uint8_t {
-        switch (wfMode_) {
-        case 0: return value;
-        case 1: return uint8_t(old ^ value);
-        case 2: return uint8_t(old | value);
-        case 3: return uint8_t(old & uint8_t(~value));
-        case 4: return selected ? value : 0x00;
-        case 6: return selected ? uint8_t(old | value)
-                                : uint8_t(old & uint8_t(~value));
-        default: return value;
-        }
-    };
-
-    if (we) {
-        for (unsigned p = 0; p < 4; ++p) {
-            if (!(we & (1u << p))) continue;
-            const unsigned group = scrw640()
-                ? ((p < 2) ? PlaneI : PlaneIII)
-                : (1u << p);
-            const bool selected = (wfPlane_ & group) != 0;
-            vram_[p][phy] = op(vram_[p][phy], selected);
-        }
-        markNativeVramDirty(phy);
-    }
+    markNativeVramDirty(phy);
 }
 
 // ---------------------------------------------------------------------------
 // Memory map / CPU bus
 // ---------------------------------------------------------------------------
-mz::MemoryPage MZ_HOT(memory_page) Machine::memoryPage(unsigned page) {
+mz::MemoryPage MZ_HOT(mz800_memory_page) Machine::memoryPage(unsigned page) {
     if (page >= 32) return {nullptr, nullptr};
     const uint32_t base = page << 11;
 
@@ -523,7 +534,7 @@ mz::MemoryPage MZ_HOT(memory_page) Machine::memoryPage(unsigned page) {
     return {ram_ + base, ram_ + base};
 }
 
-uint8_t MZ_HOT(read) Machine::read(uint16_t addr) {
+uint8_t MZ_HOT(mz800_read) Machine::read(uint16_t addr) {
     if (prohibited_ && addr >= 0xe000) return lastBusRead;
 
     uint8_t v;
@@ -576,7 +587,7 @@ uint8_t MZ_HOT(read) Machine::read(uint16_t addr) {
     return v;
 }
 
-void MZ_HOT(write) Machine::write(uint16_t addr, uint8_t value) {
+void MZ_HOT(mz800_write) Machine::write(uint16_t addr, uint8_t value) {
     ghostByte = value;
     if (prohibited_ && addr >= 0xe000) return;
 
@@ -634,7 +645,7 @@ void MZ_HOT(write) Machine::write(uint16_t addr, uint8_t value) {
 // ---------------------------------------------------------------------------
 // 8255 PPI
 // ---------------------------------------------------------------------------
-uint8_t Machine::ppiRead(unsigned reg) {
+uint8_t MZ_HOT(mz800_ppiread) Machine::ppiRead(unsigned reg) {
     switch (reg) {
     case 0: {
         const unsigned col = ppiPa_ & 0x0fu;
@@ -652,7 +663,7 @@ uint8_t Machine::ppiRead(unsigned reg) {
     }
 }
 
-void Machine::setPc(uint8_t value) {
+void MZ_HOT(mz800_setpc) Machine::setPc(uint8_t value) {
     const bool oldPc3 = pc3_ != 0;
     pc0_ = value & 1u;
     pc1_ = (value >> 1) & 1u;
@@ -671,7 +682,7 @@ void Machine::setPcBit(unsigned bit, bool on) {
     setPc(pc);
 }
 
-void Machine::ppiWrite(unsigned reg, uint8_t value) {
+void MZ_HOT(mz800_ppiwrite) Machine::ppiWrite(unsigned reg, uint8_t value) {
     switch (reg) {
     case 0:
         ppiPa_ = value;
@@ -705,7 +716,7 @@ void Machine::ppiWrite(unsigned reg, uint8_t value) {
     }
 }
 
-uint8_t Machine::ppiReadPortC() {
+uint8_t MZ_HOT(mz800_portc) Machine::ppiReadPortC() {
     uint8_t v = 0;
     if (vblank_) v |= 0x80; // VBLN = 1 while the picture is active
     if (blink_) v |= 0x40;
@@ -758,7 +769,7 @@ uint8_t Machine::pioData(unsigned id) const {
     return uint8_t((pins & p.ioMask) | (p.out & uint8_t(~p.ioMask)));
 }
 
-uint8_t Machine::pioRead(unsigned reg) {
+uint8_t MZ_HOT(mz800_pioread) Machine::pioRead(unsigned reg) {
     if ((reg & 2u) == 0) return 0xff; // control ports are write-only
     return pioData(reg & 1u);
 }
@@ -824,7 +835,7 @@ void Machine::pioEvaluate(PioPort& p, uint8_t pins, bool arm) {
     p.lastCond = cond;
 }
 
-void Machine::pioUpdateInterrupts(bool arm) {
+void MZ_HOT(mz800_pioint) Machine::pioUpdateInterrupts(bool arm) {
     const uint8_t pinsA = pioInputA();
     pioEvaluate(pio_[0], pinsA, arm);
     pioEvaluate(pio_[1], 0xff, arm);
@@ -870,16 +881,18 @@ void Machine::setDmd(uint8_t value) {
         pit_.gate(0, new700 ? (gate700_ != 0) : true);
         updateIrqState();
     }
+    updateVramAccess();
+    mapChange();
     invalidateVideo();
 }
 
 bool Machine::hblnActive() const {
-    const uint32_t col = phase_ % LineUnits;
+    const uint32_t col = phase_ - line_ * LineUnits;
     return col >= 150u && col < 790u;
 }
 
-uint8_t Machine::gdgStatusPort() const {
-    const uint32_t col = phase_ % LineUnits;
+uint8_t MZ_HOT(mz800_status) Machine::gdgStatusPort() const {
+    const uint32_t col = phase_ - line_ * LineUnits;
     uint8_t v = 0;
     if (col >= 150u && col < 790u) v |= 0x80; // HBLN active on canvas
     if (vblank_) v |= 0x40;                   // VBLN = 1 while picture active
@@ -898,19 +911,21 @@ uint8_t Machine::gdgStatusMem() const {
     return v;
 }
 
-void Machine::gdgWrite(uint16_t port, uint8_t value) {
+void MZ_HOT(mz800_gdgwrite) Machine::gdgWrite(uint16_t port, uint8_t value) {
     const unsigned low = port & 0xffu;
     if (low == 0xcc) {
         wfPlane_ = value & 0x0fu;
         wfRfBank_ = (value >> 4) & 1u;
         wfMode_ = (value & 0x80) ? uint8_t((value >> 5) & 0x06)
                                  : uint8_t((value >> 5) & 0x07);
+        updateVramAccess();
         return;
     }
     if (low == 0xcd) {
         rfPlane_ = value & 0x0fu;
         wfRfBank_ = (value >> 4) & 1u;
         rfSearch_ = (value >> 7) & 1u;
+        updateVramAccess();
         return;
     }
     if (low == 0xce) {
@@ -922,6 +937,8 @@ void Machine::gdgWrite(uint16_t port, uint8_t value) {
         return;
     }
     if (low == 0xf0 || low == 0xf1) {
+        const uint8_t grp = palgrp_;
+        const uint8_t pal[4] = {pal_[0], pal_[1], pal_[2], pal_[3]};
         if (value & 0x40) {
             palgrp_ = value & 0x03u;
         } else {
@@ -945,14 +962,16 @@ void Machine::gdgWrite(uint16_t port, uint8_t value) {
                 break;
             }
         }
-        invalidateVideo();
+        if (grp != palgrp_ || pal[0] != pal_[0] || pal[1] != pal_[1] ||
+            pal[2] != pal_[2] || pal[3] != pal_[3])
+            invalidateVideo();
     }
 }
 
 // ---------------------------------------------------------------------------
 // I/O ports
 // ---------------------------------------------------------------------------
-uint8_t MZ_HOT(in) Machine::in(uint16_t port) {
+uint8_t MZ_HOT(mz800_in) Machine::in(uint16_t port) {
     const unsigned p = port & 0xffu;
     uint8_t v;
     switch (p) {
@@ -975,6 +994,7 @@ uint8_t MZ_HOT(in) Machine::in(uint16_t port) {
             rom1000_ = false;
             vramOn_ = false;
         }
+        mapChange();
         v = ghostByte;
         break;
     case 0xf0: case 0xf1:
@@ -991,7 +1011,7 @@ uint8_t MZ_HOT(in) Machine::in(uint16_t port) {
     return v;
 }
 
-void MZ_HOT(out) Machine::out(uint16_t port, uint8_t value) {
+void MZ_HOT(mz800_out) Machine::out(uint16_t port, uint8_t value) {
     ghostByte = value;
     const unsigned p = port & 0xffu;
     switch (p) {
@@ -1057,7 +1077,7 @@ void MZ_HOT(out) Machine::out(uint16_t port, uint8_t value) {
     }
 }
 
-bool Machine::irqActive() const {
+bool MZ_HOT(mz800_irq) Machine::irqActive() const {
     return (pit_.output(2) && pc2_) || pio_[0].pending || pio_[1].pending;
 }
 
@@ -1068,7 +1088,7 @@ void Machine::updateIrqState() {
 // ---------------------------------------------------------------------------
 // Audio mixing
 // ---------------------------------------------------------------------------
-void Machine::audioEmit() {
+void MZ_HOT(mz800_emit) Machine::audioEmit() {
     int32_t mix = psg_.sample();
     if (pc0_) mix += pit_.output(0) ? 6000 : -6000;
     audioDc_ += (mix - audioDc_) / 128;
@@ -1078,21 +1098,58 @@ void Machine::audioEmit() {
     if (audioSink_) audioSink_(int16_t(out));
 }
 
-void Machine::audioAdvance(unsigned ticks) {
-    // 48 kHz sample clock: 3,546,894 Hz * 8000 / 6 = 48,000.
-    // One sample period is 591,149 units of 1/8000 T-state.
+// CTC0 and the PSG, stopping at every 48 kHz sample so that an edge is heard in
+// its own place and not at the end of the batch.
+void MZ_HOT(mz800_sound) Machine::soundAdvance(unsigned ticks) {
+    // 3,546,894 Hz * 8000 / 6 = 48,000: one sample period is 591,149 units of
+    // 1/8000 T-state.
     constexpr uint32_t Period = 3546894u / 6u;
-    audioPhase_ += ticks * 8000u;
-    while (audioPhase_ >= Period) {
-        audioPhase_ -= Period;
-        audioEmit();
+    while (ticks) {
+        unsigned n = ticks;
+        if (audioSink_) {
+            const unsigned due = (Period - audioPhase_ + 7999u) / 8000u;
+            if (due < n) n = due;
+        }
+        ticks -= n;
+
+        // CTC0 clock = GDG/16 = CPU*5/16.
+        ctc0Phase_ += n * 5u;
+        unsigned clocks = ctc0Phase_ / 16u;
+        ctc0Phase_ %= 16u;
+        while (clocks) {
+            const unsigned quiet = pit_.quiet(0);
+            if (quiet >= clocks) {
+                pit_.skip(0, clocks);
+                break;
+            }
+            if (quiet) pit_.skip(0, quiet);
+            clocks -= quiet + 1;
+            const bool before = pit_.output(0);
+            pit_.clock(0);
+            if (pit_.output(0) != before) pioUpdateInterrupts(true);
+        }
+
+        // PSG internal step runs every 16 CPU T-states.
+        psgPhase_ += n;
+        if (psgPhase_ >= 16u) {
+            psg_.run(psgPhase_ / 16u);
+            psgPhase_ %= 16u;
+        }
+
+        if (audioSink_) {
+            audioPhase_ += n * 8000u;
+            if (audioPhase_ >= Period) {
+                audioPhase_ -= Period;
+                audioEmit();
+            }
+        }
     }
 }
 
 // ---------------------------------------------------------------------------
 // Timing
 // ---------------------------------------------------------------------------
-void MZ_HOT(advance) Machine::advance(unsigned ticks) {
+void MZ_HOT(mz800_advance) Machine::advance(unsigned ticks) {
     if (!ticks) return;
 
     // Cursor blink oscillator (PA7 low holds it in reset).
@@ -1110,62 +1167,33 @@ void MZ_HOT(advance) Machine::advance(unsigned ticks) {
 
     tape_.advance(ticks);
 
-    // CTC0 clock = GDG/16 = CPU*5/16.
-    ctc0Phase_ += ticks * 5u;
-    const unsigned ctc0Clocks = ctc0Phase_ / 16u;
-    ctc0Phase_ %= 16u;
-    if (ctc0Clocks) {
-        bool prevOut0 = pit_.output(0);
-        for (unsigned i = 0; i < ctc0Clocks; ++i) {
-            pit_.clock(0);
-            const bool out0 = pit_.output(0);
-            if (out0 != prevOut0) {
-                prevOut0 = out0;
-                pioUpdateInterrupts(true);
-            }
-        }
-    }
-
-    // PSG internal step runs every 16 CPU T-states.
-    psgPhase_ += ticks;
-    const unsigned psgSteps = psgPhase_ / 16u;
-    psgPhase_ %= 16u;
-    for (unsigned i = 0; i < psgSteps; ++i) psg_.step();
-
-    audioAdvance(ticks);
+    soundAdvance(ticks);
 
     // Raster: 312 lines, 227.2 T-states per line (identical to MZ-700).
-    uint64_t remaining = uint64_t(ticks) * 5u;
-    while (remaining) {
-        const uint32_t inLine = phase_ % LineUnits;
-        const uint32_t toLineEnd = LineUnits - inLine;
-        if (remaining < toLineEnd) {
-            phase_ += uint32_t(remaining);
-            remaining = 0;
-        } else {
-            remaining -= toLineEnd;
-            phase_ += toLineEnd;
-            if (++line_ >= FrameLines) {
-                line_ = 0;
-                phase_ = 0;
-                frameFlag_ = true;
-            }
-            vblank_ = line_ < Height;
-            pit_.lineClock(); // HSYNC clocks CTC1 once per line
-            if (++tempoLines_ >= TempoRows) {
-                tempoLines_ = 0;
-                tempo_ = !tempo_;
-            }
+    phase_ += ticks * 5u;
+    while (phase_ >= (line_ + 1u) * LineUnits) {
+        if (++line_ >= FrameLines) {
+            line_ = 0;
+            phase_ -= FrameLines * LineUnits;
+            frameFlag_ = true;
+        }
+        pit_.lineClock(); // HSYNC clocks CTC1 once per line
+        if (++tempoLines_ >= TempoRows) {
+            tempoLines_ = 0;
+            tempo_ = !tempo_;
+        }
+        const bool active = line_ < Height;
+        if (active != vblank_) {
+            vblank_ = active;
             updateIrqState();
         }
     }
-    updateIrqState();
 }
 
 // ---------------------------------------------------------------------------
 // Video
 // ---------------------------------------------------------------------------
-void Machine::renderPackedLine(unsigned y, uint8_t* dst) const {
+void MZ_HOT(mz800_render) Machine::renderPackedLine(unsigned y, uint8_t* dst) const {
     if (!dst) return;
     if (y >= Height) {
         std::memset(dst, 0, Stride);
@@ -1223,122 +1251,64 @@ void Machine::renderPackedLine(unsigned y, uint8_t* dst) const {
             const uint8_t attr = vram_[0][0x1800u + off];
             const unsigned set = (attr & 0x80u) ? 0x800u : 0u;
             const uint8_t glyph = vram_[0][set + (unsigned(ch) << 3) + lineIn];
-            const uint8_t fg = igrbFromMzColor(attr >> 4);
-            const uint8_t bg = igrbFromMzColor(attr);
-            for (unsigned bit = 0; bit < 8; ++bit) {
-                const uint8_t c = (glyph & (1u << bit)) ? fg : bg;
-                *dst++ = uint8_t(c | (c << 4));
-            }
+            const uint32_t fg = igrbFromMzColor(attr >> 4) * 0x11111111u;
+            const uint32_t bg = igrbFromMzColor(attr) * 0x11111111u;
+            put32(dst, bg ^ (byteMask(glyph & 15u) & (fg ^ bg)));
+            put32(dst + 4, bg ^ (byteMask(glyph >> 4) & (fg ^ bg)));
+            dst += 8;
         }
         return;
     }
 
     // MZ-800 native graphics modes 0..7.
-    auto color320 = [&](unsigned code) -> uint8_t {
-        if (dmd_ & 0x02u) {
-            if (palgrp_ == ((code >> 2) & 3u)) return pal_[code & 3u];
-            return uint8_t(code & 0x0fu);
+    // Every dot's plane bits make a 4-bit code; colours[] is its colour.
+    uint8_t colours[16];
+    for (unsigned code = 0; code < 16; ++code) {
+        unsigned c = code;
+        if (mode == 7) { // undocumented variant of 6
+            c = (c & 1u) * 3u;
+        } else if (mode == 3) { // undocumented variant of 16 colours
+            const unsigned g = c >> 2;
+            if (palgrp_ == g) c = g | (g << 2);
         }
-        return pal_[code & 3u];
-    };
-    auto planeByte = [&](unsigned plane, uint16_t a) -> uint8_t {
-        return vram_[plane & 3u][a & (PlaneSize - 1)];
-    };
+        colours[code] = (mode & 6u) == 2u && palgrp_ != (c >> 2)
+            ? uint8_t(c) : pal_[c & 3u];
+    }
     const uint16_t rowBase = uint16_t(y * 40u);
 
     if ((mode & 0x04u) == 0) {
         // 320x200 modes 0..3: each dot doubled horizontally.
+        for (auto& c : colours) c = uint8_t(c * 0x11u);
         for (unsigned cell = 0; cell < 40; ++cell) {
             uint16_t a = uint16_t(rowBase + cell);
             if (scrollEnabled_) a = scrollShift(a);
-            const uint8_t p0 = planeByte(0, a);
-            const uint8_t p1 = planeByte(1, a);
-            const uint8_t p2 = planeByte(2, a);
-            const uint8_t p3 = planeByte(3, a);
-            for (unsigned bit = 0; bit < 8; ++bit) {
-                uint8_t out;
-                switch (mode & 3u) {
-                case 0: {
-                    const unsigned code = ((p0 >> bit) & 1u) |
-                                          (((p1 >> bit) & 1u) << 1);
-                    out = pal_[code & 3u];
-                    break;
-                }
-                case 1: {
-                    const unsigned code = ((p2 >> bit) & 1u) |
-                                          (((p3 >> bit) & 1u) << 1);
-                    out = pal_[code & 3u];
-                    break;
-                }
-                case 2: {
-                    const unsigned code = ((p0 >> bit) & 1u) |
-                                          (((p1 >> bit) & 1u) << 1) |
-                                          (((p2 >> bit) & 1u) << 2) |
-                                          (((p3 >> bit) & 1u) << 3);
-                    out = color320(code);
-                    break;
-                }
-                default: { // DMD 3: undocumented variant of 16 colours
-                    const unsigned g = (((p3 >> bit) & 1u) << 1) |
-                                       ((p2 >> bit) & 1u);
-                    unsigned code;
-                    if (palgrp_ == g) code = g | (g << 2);
-                    else code = ((p0 >> bit) & 1u) |
-                                (((p1 >> bit) & 1u) << 1) |
-                                (((p2 >> bit) & 1u) << 2) |
-                                (((p3 >> bit) & 1u) << 3);
-                    out = color320(code);
-                    break;
-                }
-                }
-                *dst++ = uint8_t(out | (out << 4));
+            uint32_t codes;
+            if (mode == 1) {
+                codes = spread(vram_[2][a]) | (spread(vram_[3][a]) << 1);
+            } else {
+                codes = spread(vram_[0][a]) | (spread(vram_[1][a]) << 1);
+                if (mode) codes |= (spread(vram_[2][a]) << 2) |
+                                   (spread(vram_[3][a]) << 3);
             }
+            for (unsigned i = 0; i < 8; ++i, codes >>= 4)
+                *dst++ = colours[codes & 15u];
         }
         return;
     }
 
     // 640x200 modes 4..7: even bytes (planes I/III) give the first eight
     // dots of the 16-dot cell, odd bytes (planes II/IV) the next eight.
+    const unsigned first = (mode & 1u) ? 2u : 0u;
     for (unsigned cell = 0; cell < 40; ++cell) {
         uint16_t a = uint16_t(rowBase + cell);
         if (scrollEnabled_) a = scrollShift(a);
-        const uint8_t p0 = planeByte(0, a);
-        const uint8_t p1 = planeByte(1, a);
-        const uint8_t p2 = planeByte(2, a);
-        const uint8_t p3 = planeByte(3, a);
-        uint8_t even[8], odd[8];
-        for (unsigned bit = 0; bit < 8; ++bit) {
-            switch (mode & 7u) {
-            case 4:
-                even[bit] = pal_[((p0 >> bit) & 1u) & 3u];
-                odd[bit] = pal_[((p1 >> bit) & 1u) & 3u];
-                break;
-            case 5:
-                even[bit] = pal_[((p2 >> bit) & 1u) & 3u];
-                odd[bit] = pal_[((p3 >> bit) & 1u) & 3u];
-                break;
-            case 6: {
-                const unsigned ca = ((p0 >> bit) & 1u) |
-                                    (((p2 >> bit) & 1u) << 1);
-                const unsigned cb = ((p1 >> bit) & 1u) |
-                                    (((p3 >> bit) & 1u) << 1);
-                even[bit] = pal_[ca & 3u];
-                odd[bit] = pal_[cb & 3u];
-                break;
-            }
-            default: { // DMD 7: undocumented variant of 6
-                const unsigned ca = ((p2 >> bit) & 1u) * 3u;
-                const unsigned cb = ((p3 >> bit) & 1u) * 3u;
-                even[bit] = pal_[ca & 3u];
-                odd[bit] = pal_[cb & 3u];
-                break;
-            }
-            }
+        for (unsigned half = 0; half < 2; ++half) {
+            uint32_t codes = spread(vram_[first + half][a]);
+            if (mode == 6) codes |= spread(vram_[2 + half][a]) << 1;
+            for (unsigned i = 0; i < 4; ++i, codes >>= 8)
+                *dst++ = uint8_t(colours[codes & 15u] |
+                                 (colours[(codes >> 4) & 15u] << 4));
         }
-        for (unsigned i = 0; i < 8; i += 2)
-            *dst++ = uint8_t(even[i] | (even[i + 1] << 4));
-        for (unsigned i = 0; i < 8; i += 2)
-            *dst++ = uint8_t(odd[i] | (odd[i + 1] << 4));
     }
 }
 

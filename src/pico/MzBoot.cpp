@@ -15,6 +15,7 @@
 #include <hardware/regs/sysinfo.h>
 #endif
 #include "ff.h"
+#include "diskio.h"
 #include "graphics.h"
 #include "audio.h"
 #include "ps2kbd_mrmltr.h"
@@ -241,7 +242,11 @@ bool readBrowserPage(mz700::TapeBrowser& b) {
     }
 }
 
+void ejectTape();
+
 bool mountSd() {
+    // Files of the card that was here before are not valid any more.
+    ejectTape();
     f_mount(nullptr, "0:", 1);
     sdReady = f_mount(&fs, "0:", 1) == FR_OK;
     if (sdReady) {
@@ -249,6 +254,30 @@ bool mountSd() {
         f_mkdir("0:/mz800");
     }
     return sdReady;
+}
+
+// A card that has been changed does not answer until it is mounted again. It
+// has to be asked: FatFs may still have the old directory in its buffer.
+bool sdAlive() {
+    static uint8_t sector[FF_MIN_SS];
+    return sdReady && disk_read(0, sector, 0, 1) == RES_OK;
+}
+
+// Reads a page of the directory; nullptr or what is wrong.
+const char* scanDirectory(mz700::TapeBrowser& b) {
+    if (!sdAlive()) {
+        b.first = b.selected = 0;
+        if (!mountSd()) {
+            b.beginScan();
+            b.endScan();
+            return "No SD card: insert one, press F10";
+        }
+    }
+    if (readBrowserPage(b)) return nullptr;
+    // The directory may be one of another card.
+    std::strcpy(b.path, "0:/mz700");
+    b.first = b.selected = 0;
+    return readBrowserPage(b) ? nullptr : "Cannot read directory";
 }
 
 void copyPath(char* dst, const char* src) {
@@ -547,12 +576,13 @@ bool uiOpen() {
     return browserOpen || romMenuOpen || romPickOpen || machineMenuOpen;
 }
 
-void render() {
+// false: there is no free frame yet, try again.
+bool render() {
 #if PICO_RP2040
     const uint8_t slot = 0;
 #else
     uint8_t slot;
-    if (!queue_try_remove(&freeFrames, &slot)) return;
+    if (!queue_try_remove(&freeFrames, &slot)) return false;
 #endif
     if (machineMenuOpen) {
         drawMachineMenu(slot);
@@ -571,6 +601,7 @@ void render() {
 #if !PICO_RP2040
     queue_add_blocking(&readyFrames, &slot);
 #endif
+    return true;
 }
 
 bool tapeReadAt(void* context, uint32_t offset, uint8_t* dst, unsigned size) {
@@ -635,10 +666,10 @@ TapeResult mountTape(const char* path, bool& direct, uint16_t& entry, uint16_t& 
 }
 
 void openBrowser(const char* status) {
-    if (!sdReady) mountSd();
     browserOpen = true;
     machine->releaseKeys();
-    browserStatus = readBrowserPage(browser) ? status : "Cannot read directory; Backspace/F10";
+    const char* problem = scanDirectory(browser);
+    browserStatus = problem ? problem : status;
     renderPending = true;
 }
 
@@ -748,8 +779,10 @@ void activateSelected() {
     const auto& e = browser.entries[browser.selected];
     if (e.directory) {
         if (browser.enter(e.name)) {
-            browserStatus = readBrowserPage(browser) ? "" : "Cannot read directory";
+            const char* problem = scanDirectory(browser);
+            browserStatus = problem ? problem : "";
         }
+        renderPending = true;
         return;
     }
     char path[mz700::TapeBrowser::PathCapacity];
@@ -763,6 +796,7 @@ void activateSelected() {
             : result == TapeResult::NotExecutable ? "Not a machine-code tape"
             : "SD read error";
         ejectTape();
+        renderPending = true;
         return;
     }
     browserOpen = false;
@@ -772,33 +806,39 @@ void activateSelected() {
     renderPending = true;
 }
 
-void handleBrowser(uint32_t edges) {
-    const unsigned oldSel = browser.selected;
-    if (edges & UI_UP) {
-        if (browser.selected) --browser.selected;
-    }
-    if (edges & UI_DOWN) {
-        if (browser.selected + 1 < browser.count) ++browser.selected;
-        else if (browser.more) browser.nextPage();
-    }
+// Up, Down, PgUp, PgDn and the parent directory, the same in both browsers.
+// Returns true if the entries have to be read again.
+bool browserMove(mz700::TapeBrowser& b, uint32_t edges) {
+    if (edges & UI_BS) return b.parent();
     if (edges & UI_PGUP) {
-        if (!browser.prevPage()) browser.selected = 0;
-    }
-    if (edges & UI_PGDN) {
-        if (browser.nextPage()) {}
-        else if (browser.count) browser.selected = browser.count - 1;
-    }
-    if (edges & UI_BS) {
-        if (browser.parent()) {
-            browserStatus = readBrowserPage(browser) ? "" : "Cannot read directory";
+        if (b.prevPage()) return true;
+        b.selected = 0;
+    } else if (edges & UI_PGDN) {
+        if (b.nextPage()) return true;
+        if (b.count) b.selected = b.count - 1;
+    } else if (edges & UI_UP) {
+        if (b.selected) --b.selected;
+        else if (b.prevPage()) {
+            b.selected = mz700::TapeBrowser::Rows - 1;
+            return true;
         }
+    } else if (edges & UI_DOWN) {
+        if (b.selected + 1 < b.count) ++b.selected;
+        else return b.nextPage();
+    }
+    return false;
+}
+
+void handleBrowser(uint32_t edges) {
+    if (browserMove(browser, edges)) {
+        const char* problem = scanDirectory(browser);
+        browserStatus = problem ? problem : "";
     }
     if (edges & UI_ENTER) {
         activateSelected();
         return;
     }
-    if (oldSel != browser.selected) renderPending = true;
-    else if (edges) renderPending = true;
+    if (edges) renderPending = true;
 }
 
 void finishRomMenu(bool apply) {
@@ -828,9 +868,7 @@ void openRomPicker(bool ipl) {
     romBrowser.first = romBrowser.selected = 0;
     romPickOpen = true;
     romStatus[0] = '\0';
-    if (!sdReady) mountSd();
-    if (!sdReady) std::strcpy(romStatus, "SD card not mounted");
-    else if (!readBrowserPage(romBrowser)) std::strcpy(romStatus, "Cannot read SD directory");
+    if (const char* problem = scanDirectory(romBrowser)) std::strcpy(romStatus, problem);
     renderPending = true;
 }
 
@@ -839,8 +877,9 @@ void activateRomSelected() {
     const auto& e = romBrowser.entries[romBrowser.selected];
     if (e.directory) {
         if (romBrowser.enter(e.name)) {
-            if (!readBrowserPage(romBrowser)) std::strcpy(romStatus, "Cannot read directory");
+            if (const char* problem = scanDirectory(romBrowser)) std::strcpy(romStatus, problem);
         }
+        renderPending = true;
         return;
     }
     char path[mz700::TapeBrowser::PathCapacity];
@@ -848,6 +887,7 @@ void activateRomSelected() {
     uint8_t* dst = romPickIpl ? ipl : cgrom;
     if (!readRom(path, dst, sizeof ipl)) {
         std::strcpy(romStatus, "ROM file must be exactly 4096 bytes");
+        renderPending = true;
         return;
     }
     if (romPickIpl) {
@@ -865,24 +905,8 @@ void activateRomSelected() {
 }
 
 void handleRomPicker(uint32_t edges) {
-    if (edges & UI_UP) {
-        if (romBrowser.selected) --romBrowser.selected;
-    }
-    if (edges & UI_DOWN) {
-        if (romBrowser.selected + 1 < romBrowser.count) ++romBrowser.selected;
-        else if (romBrowser.more) romBrowser.nextPage();
-    }
-    if (edges & UI_PGUP) {
-        if (!romBrowser.prevPage()) romBrowser.selected = 0;
-    }
-    if (edges & UI_PGDN) {
-        if (!romBrowser.nextPage() && romBrowser.count)
-            romBrowser.selected = romBrowser.count - 1;
-    }
-    if (edges & UI_BS) {
-        if (romBrowser.parent()) {
-            if (!readBrowserPage(romBrowser)) std::strcpy(romStatus, "Cannot read directory");
-        }
+    if (browserMove(romBrowser, edges)) {
+        if (const char* problem = scanDirectory(romBrowser)) std::strcpy(romStatus, problem);
     }
     if (edges & UI_ENTER) {
         activateRomSelected();
@@ -1005,8 +1029,8 @@ void inputTick() {
         return;
     }
     if (f10) {
-        if (!sdReady) mountSd();
-        if (browserOpen) closeBrowser();
+        // With no card F10 looks for one again instead of closing.
+        if (browserOpen && sdReady) closeBrowser();
         else openBrowser("");
         return;
     }
@@ -1389,7 +1413,6 @@ int main() {
     }
     renderPending = true;
 
-    uint64_t lastRender = 0;
     uint32_t tickRemainder = 0;
     uint64_t deadline = time_us_64();
     while (true) {
@@ -1406,20 +1429,13 @@ int main() {
                 cpu->run(slice);
                 budget -= slice;
                 if (machine->takeFrame()) {
-                    render();
-                    lastRender = time_us_64();
-                    renderPending = false;
+                    if (render()) renderPending = false;
                 }
             }
         }
-        const uint64_t now = time_us_64();
-        if ((!running || uiOpen() || renderPending)) {
-            if (renderPending || now - lastRender >= 20000u) {
-                render();
-                lastRender = now;
-                renderPending = false;
-            }
-        }
+        // The menus are drawn only when something has changed in them: RP2040
+        // shows the very buffer that is being drawn.
+        if (renderPending && render()) renderPending = false;
 
         deadline += 1000;
         const uint64_t after = time_us_64();

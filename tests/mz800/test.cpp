@@ -4,6 +4,7 @@
 #include <cstdint>
 #include "mz800/Machine.h"
 #include "mz/Cpu.h"
+#include "pico/MzInput.h"
 
 using namespace mz800;
 
@@ -594,6 +595,84 @@ static void testIm2PioVector() {
     CHECK(m.read(0x2300) == 0x42);
 }
 
+// The PIO drops its request at the acknowledge in IM 1 too: one interrupt for
+// one edge of VBLN, not one after another.
+static void testIm1PioAcknowledge() {
+    resetRom();
+    // 0038: LD HL,2300h; INC (HL); EI; RET
+    const uint8_t isr[] = {0x21, 0x00, 0x23, 0x34, 0xFB, 0xC9};
+    std::memcpy(rom + 0x38, isr, sizeof isr);
+    Machine m;
+    m.setRoms(rom, nullptr);
+    m.powerOn();
+    const uint8_t prog[] = {
+        0xF3, 0xED, 0x56,       // DI; IM 1
+        0x3E, 0xCF, 0xD3, 0xFC, // mode 3
+        0x3E, 0x33, 0xD3, 0xFC, // inputs
+        0x3E, 0xB7, 0xD3, 0xFC, // interrupts on, mask follows
+        0x3E, 0xDF, 0xD3, 0xFC, // PA5 only
+        0xFB, 0x18, 0xFE,       // EI; JR $
+    };
+    for (unsigned i = 0; i < sizeof prog; ++i)
+        m.write(uint16_t(0x2000 + i), prog[i]);
+    mz::Cpu cpu(m);
+    cpu.start(0x2000, 0xB000);
+    for (unsigned i = 0; i < 312 * 5; ++i) cpu.run(228);
+    const unsigned count = m.read(0x2300);
+    CHECK(count == 5);
+}
+
+// PC key -> the matrix, as the guest reads it through the 8255.
+static void testKeyMap(bool mz800) {
+    resetRom();
+    Machine m;
+    m.setRoms(rom, nullptr);
+    m.powerOn();
+    struct Key { uint8_t hid; bool shift; int row, bit; bool guestShift; };
+    static const Key keys[] = {
+        {0x04, false, 4, 7, false},  // A
+        {0x1f, false, 5, 6, false},  // 2
+        {0x1f, true, 5, 6, true},    // Shift+2: "
+        {0x33, false, 0, 2, false},  // ;
+        {0x33, true, 0, 2, true},    // Shift+;: +
+        {0x34, false, 0, 1, false},  // ' key: :
+        {0x34, true, 0, 1, true},    // *
+        {0x2d, false, 6, 5, false},  // -
+        {0x2d, true, 6, 5, true},    // Shift+-: =
+        {0x38, false, 7, 0, false},  // /
+        {0x4a, false, 8, 7, false},  // Home: Break and nothing else
+        {0x48, false, 8, 7, false},  // Pause
+        {0x54, false, 7, 0, false},  // keypad /
+        {0x55, false, 0, 1, true},   // keypad *
+        {0x56, false, 6, 5, false},  // keypad -
+        {0x57, false, 0, 2, true},   // keypad +
+        {0x58, false, 0, 0, false},  // keypad Enter
+        {0x59, false, 5, 7, false},  // keypad 1
+        {0x60, false, 5, 0, false},  // keypad 8
+        {0x61, false, 6, 2, false},  // keypad 9
+        {0x62, false, 6, 3, false},  // keypad 0
+        {0x63, false, 6, 0, false},  // keypad .
+    };
+    for (const auto& k : keys) {
+        mz::InputReport usb, none;
+        usb.keys[0] = k.hid;
+        usb.modifiers = k.shift ? 0x02 : 0;
+        mz::applyInput(m, none, usb, mz800);
+        for (int row = 0; row < 10; ++row) {
+            m.out(0xD0, uint8_t(row));
+            uint8_t expected = 0xff;
+            if (row == k.row) expected &= uint8_t(~(1u << k.bit));
+            if (row == 8 && k.guestShift) expected &= 0xfe;
+            const uint8_t got = m.in(0xD1);
+            if (got != expected) {
+                std::printf("FAIL key %02x shift %d mz800 %d: row %d is %02x, not %02x\n",
+                            k.hid, k.shift, mz800, row, got, expected);
+                ++failures;
+            }
+        }
+    }
+}
+
 int main() {
     testBanking();
     testKeyboardPpi();
@@ -601,6 +680,9 @@ int main() {
     testVramControllersAndScroll();
     testCtcPioAudio();
     testIm2PioVector();
+    testIm1PioAcknowledge();
+    testKeyMap(false);
+    testKeyMap(true);
     if (failures) {
         std::printf("%d test(s) failed\n", failures);
         return 1;
