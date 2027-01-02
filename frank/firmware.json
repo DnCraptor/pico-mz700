@@ -1,0 +1,68 @@
+{
+  "$schema": "https://raw.githubusercontent.com/rh1tech/frank-firmware/main/schema/firmware.schema.json",
+  "schema": 1,
+  "slug": "pico-mz700",
+  "name": "Sharp MZ-700",
+  "category": "computer",
+  "authors": [
+    "DnCraptor",
+    "jsanchezv (Z80_JLS)"
+  ],
+  "psram": "none",
+  "audio": [
+    "I2S",
+    "PWM",
+    "HDMI"
+  ],
+  "text": {
+    "en": {
+      "excerpt": "Sharp MZ-700, a Z80 home computer with eight colors and software on cassettes, loaded from the SD card.",
+      "summary": "An emulator of the Sharp MZ-700, a Z80 home computer that starts in a monitor and loads everything else, BASIC included, from tape. The monitor and the character ROM are built in, so it starts without an SD card. Cassette images are chosen in a browser on the screen; PSRAM is not needed.",
+      "highlights": [
+        "Z80 at 3.55 MHz, 64 KB of RAM, 40x25 text in eight colors, PCG-700 user characters.",
+        "MZT and MZF cassettes: machine code starts directly, other tapes are read by the monitor command L.",
+        "Other IPL and character ROMs can be chosen from the SD card in the F9 menu.",
+        "Boards with RP2040 and RP2350.",
+        "Sound on PWM or an I2S DAC; in the HDMI-HSTX files through the HDMI cable too.",
+        "PS/2 and USB keyboards."
+      ]
+    },
+    "ru": {
+      "excerpt": "Sharp MZ-700, домашний компьютер на Z80 с восемью цветами: программы на кассетах с SD-карты.",
+      "summary": "Эмулятор Sharp MZ-700, домашнего компьютера на Z80, который включается в монитор, а всё остальное, даже BASIC, загружает с кассеты. Монитор и знакогенератор встроены, поэтому прошивка запускается и без SD-карты. Образы кассет выбираются в браузере на экране; PSRAM не нужна.",
+      "highlights": [
+        "Z80 3,55 МГц, 64 КБ памяти, текст 40x25 в восьми цветах, свои символы PCG-700.",
+        "Кассеты MZT и MZF: машинный код запускается сразу, остальные ленты читает команда монитора L.",
+        "Другие IPL и знакогенератор можно выбрать с SD-карты в меню F9.",
+        "Платы с RP2040 и RP2350.",
+        "Звук на PWM или I2S-ЦАП, в файлах HDMI-HSTX ещё и по кабелю HDMI.",
+        "Клавиатуры PS/2 и USB."
+      ]
+    }
+  },
+  "screenshots": [
+    "screens/1.png",
+    "screens/2.png",
+    "screens/3.png"
+  ],
+  "entries": [
+    {
+      "id": "pico-mz700",
+      "title": "Sharp MZ-700",
+      "description": "Sharp MZ-700, a Z80 home computer. Cassettes (MZT, MZF) from the /mz700 folder of the SD card.",
+      "controls": "F10: cassettes, F9: choose ROMs, F12: reset, Ctrl+Alt+Del: restart the firmware.",
+      "cover": "cover.png",
+      "coverCredit": {
+        "source": "https://commons.wikimedia.org/wiki/File:Sharp_MZ-700.jpg",
+        "author": "Bilby",
+        "licence": "CC BY 3.0",
+        "notes": "Background removed, scaled down."
+      },
+      "launcher": false
+    }
+  ],
+  "files": [
+    { "match": "*-HDMI-DVI-*", "video": "HDMI" },
+    { "match": "DVp1-*", "skip": true }
+  ]
+}
