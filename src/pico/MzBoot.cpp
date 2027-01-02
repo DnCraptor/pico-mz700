@@ -475,10 +475,11 @@ void drawBrowser(uint8_t slot) {
     }
     if (!browser.count) messageText(slot, 32, 7, "(no MZT/MZF files)");
     browserText(slot, 168, 6, "", browserStatus);
-    messageText(slot, 184, 7, machine800Selected ? "Up/Dn PgUp/PgDn Enter: mount tape"
-                                                 : "Up/Dn PgUp/PgDn Enter: run");
-    messageText(slot, 192, 7, machine800Selected ? "BkSp parent Esc/F10 F8: machine"
-                                                 : "BkSp parent Esc/F10 F9: ROMs");
+    messageText(slot, 184, 7, machine800Selected ? "Up/Dn PgUp/PgDn BkSp Enter: mount tape"
+                                                 : "Up/Dn PgUp/PgDn BkSp Enter: run");
+    messageText(slot, 192, 7, machine800Selected ? "Esc/F10: close F8: MZ-700"
+                              : Mz800Supported ? "Esc/F10: close F9: ROMs F8: MZ-800"
+                                               : "Esc/F10: close F9: ROMs");
 }
 
 void drawMachineMenu(uint8_t slot) {
@@ -726,7 +727,13 @@ void applyMachineSelection() {
         closeMachineMenu();
         return;
     }
-    if (want800 == machine800Selected) {
+    if (want800 && !mz800RomLoaded) {
+        std::strcpy(machineStatus, "MZ-800 cannot start without its ROM");
+        renderPending = true;
+        return;
+    }
+    // MZ-800 may have been selected without a ROM that is there by now.
+    if (want800 == machine800Selected && running) {
         closeMachineMenu();
         return;
     }
@@ -988,6 +995,11 @@ void inputTick() {
             closeMachineMenu();
         } else {
             browserOpen = romMenuOpen = romPickOpen = false;
+            // The ROM may have been copied to the card after the start.
+            if (Mz800Supported && !mz800RomLoaded) {
+                if (!sdAlive()) mountSd();
+                loadMz800Rom();
+            }
             openMachineMenu("");
         }
         return;
@@ -1406,7 +1418,8 @@ int main() {
         }
     } else if (sdReady) {
         openBrowser(romProblem ? romProblem
-            : "Enter: run, Esc: monitor, F9: ROMs");
+            : Mz800Supported ? "Enter: run, Esc: monitor, F8: MZ-800"
+                             : "Enter: run, Esc: monitor, F9: ROMs");
     } else {
         browserOpen = false;
         suppressGuest = true;

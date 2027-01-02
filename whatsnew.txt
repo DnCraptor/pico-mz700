@@ -1,4 +1,9 @@
-﻿v0.3.1
+﻿v0.3.2
+- The start screen and the browser tell about F8: MZ-800 (RP2350).
+- F8 looks for /mz800/mz800.rom again until it is loaded; without the ROM the
+  menu says so and does not reboot the board.
+
+v0.3.1
 - RP2350: the Z80 is now z80-core (Cortex-M33 assembly), taken from
   frank-spectrum. MZ-800 keeps real time in every load measured: 39% of core 0
   when filling the screen (was 121%), 63% in LDIR to the screen (150%), 45%

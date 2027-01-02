@@ -147,28 +147,28 @@ MZ-800 поддерживается только в сборках для RP2350
 `PCp2`, `DVp2`, `z0p2`). Сборки RP2040 (`p1`) остаются MZ-700-only: в 264 КБ
 SRAM не помещаются оба машинных ядра вместе с буфером кадра.
 
-Файлы версии 0.3.1 (`bin/Release/`):
+Файлы версии 0.3.2 (`bin/Release/`):
 
-- `m1p1-mz700-252-HDMI-DVI-0.3.1.uf2` — RP2040 / Murmulator 1.x;
-- `m1p1-mz700-252-VGA-0.3.1.uf2` — то же, VGA;
-- `m1p2-mz700-252-HDMI-DVI-0.3.1.uf2` — RP2350 / Murmulator 1.x;
-- `m1p2-mz700-252-VGA-0.3.1.uf2` — то же, VGA;
-- `m1p2-mz700-324-TV-SOFT-PAL-0.3.1.uf2` — то же, композит PAL;
-- `m1p2-mz700-315-TV-SOFT-NTSC-0.3.1.uf2` — то же, композит NTSC;
-- `m2p1-mz700-252-HDMI-DVI-0.3.1.uf2` — RP2040 / Murmulator 2.0;
-- `m2p1-mz700-252-VGA-0.3.1.uf2` — то же, VGA;
-- `m2p2-mz700-252-HDMI-DVI-0.3.1.uf2` — RP2350 / Murmulator 2.0;
-- `m2p2-mz700-252-HDMI-HSTX-0.3.1.uf2` — то же, HDMI со звуком;
-- `m2p2-mz700-252-VGA-0.3.1.uf2` — RP2350 / Murmulator 2.0, VGA;
-- `m2p2-mz700-324-TV-SOFT-PAL-0.3.1.uf2` — RP2350 / Murmulator 2.0, композит PAL;
-- `m2p2-mz700-315-TV-SOFT-NTSC-0.3.1.uf2` — RP2350 / Murmulator 2.0, композит NTSC;
-- `PCp1-mz700-252-HDMI-DVI-PWM-0.3.1.uf2` — RP2040 / Olimex PICO-PC;
-- `PCp2-mz700-252-HDMI-DVI-PWM-0.3.1.uf2` — RP2350 / Olimex PICO-PC;
-- `PCp2-mz700-252-HDMI-HSTX-PWM-0.3.1.uf2` — то же, HDMI со звуком;
-- `DVp1-mz700-252-HDMI-DVI-I2S-0.3.1.uf2` — RP2040 / Pimoroni Pico DV;
-- `DVp2-mz700-252-HDMI-DVI-I2S-0.3.1.uf2` — RP2350 / Pimoroni Pico DV;
-- `z0p1-mz700-252-HDMI-DVI-0.3.1.uf2` — RP2040 / Waveshare RP2040-PiZero;
-- `z0p2-mz700-252-HDMI-DVI-0.3.1.uf2` — RP2350B / Waveshare RP2350-PiZero.
+- `m1p1-mz700-252-HDMI-DVI-0.3.2.uf2` — RP2040 / Murmulator 1.x;
+- `m1p1-mz700-252-VGA-0.3.2.uf2` — то же, VGA;
+- `m1p2-mz700-252-HDMI-DVI-0.3.2.uf2` — RP2350 / Murmulator 1.x;
+- `m1p2-mz700-252-VGA-0.3.2.uf2` — то же, VGA;
+- `m1p2-mz700-324-TV-SOFT-PAL-0.3.2.uf2` — то же, композит PAL;
+- `m1p2-mz700-315-TV-SOFT-NTSC-0.3.2.uf2` — то же, композит NTSC;
+- `m2p1-mz700-252-HDMI-DVI-0.3.2.uf2` — RP2040 / Murmulator 2.0;
+- `m2p1-mz700-252-VGA-0.3.2.uf2` — то же, VGA;
+- `m2p2-mz700-252-HDMI-DVI-0.3.2.uf2` — RP2350 / Murmulator 2.0;
+- `m2p2-mz700-252-HDMI-HSTX-0.3.2.uf2` — то же, HDMI со звуком;
+- `m2p2-mz700-252-VGA-0.3.2.uf2` — RP2350 / Murmulator 2.0, VGA;
+- `m2p2-mz700-324-TV-SOFT-PAL-0.3.2.uf2` — RP2350 / Murmulator 2.0, композит PAL;
+- `m2p2-mz700-315-TV-SOFT-NTSC-0.3.2.uf2` — RP2350 / Murmulator 2.0, композит NTSC;
+- `PCp1-mz700-252-HDMI-DVI-PWM-0.3.2.uf2` — RP2040 / Olimex PICO-PC;
+- `PCp2-mz700-252-HDMI-DVI-PWM-0.3.2.uf2` — RP2350 / Olimex PICO-PC;
+- `PCp2-mz700-252-HDMI-HSTX-PWM-0.3.2.uf2` — то же, HDMI со звуком;
+- `DVp1-mz700-252-HDMI-DVI-I2S-0.3.2.uf2` — RP2040 / Pimoroni Pico DV;
+- `DVp2-mz700-252-HDMI-DVI-I2S-0.3.2.uf2` — RP2350 / Pimoroni Pico DV;
+- `z0p1-mz700-252-HDMI-DVI-0.3.2.uf2` — RP2040 / Waveshare RP2040-PiZero;
+- `z0p2-mz700-252-HDMI-DVI-0.3.2.uf2` — RP2350B / Waveshare RP2350-PiZero.
 
 ### VGA и композит
 
@@ -230,8 +230,9 @@ cmake -S . -B build-rp2350 -G Ninja -DCMAKE_BUILD_TYPE=Release `
 Для MZ-800 нужен дамп ROM `9Z-504M` вместе с CGROM: положите 16384 байта в
 `/mz800/mz800.rom` (смещения: `0000h–0FFFh` — нижний монитор, `1000h–1FFFh` —
 CGROM, `2000h–3FFFh` — верхний монитор). В прошивку ROM MZ-800 не встроен.
-Если файла нет или его размер не 16384 байта, при выборе MZ-800 откроется меню
-машины с сообщением об ошибке.
+Если файла нет или его размер не 16384 байта, меню **F8** скажет об этом и
+MZ-800 не запустит. Пока ROM не загружен, файл ищется при каждом открытии меню:
+перезагрузка после копирования не нужна.
 
 Меню **F8** (`SELECT MACHINE`):
 
